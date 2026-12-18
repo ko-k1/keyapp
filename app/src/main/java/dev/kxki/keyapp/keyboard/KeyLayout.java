@@ -51,6 +51,7 @@ public final class KeyLayout {
         public float centerX() { return (left + right) / 2f; }
         public float centerY() { return (top + bottom) / 2f; }
         public float width() { return right - left; }
+        public float height() { return bottom - top; }
 
         /** Value comparison without allocating rects (hot path: pressed-key highlight). */
         public boolean sameBounds(Key other) {
