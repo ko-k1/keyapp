@@ -14,6 +14,11 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          # The default also installs the obsolete 'tools' package, which
+          # current cmdline-tools no longer provide (sdkmanager exits 1).
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
       - name: Accept licenses
         run: yes | sdkmanager --licenses || true
       - name: Install SDK packages
