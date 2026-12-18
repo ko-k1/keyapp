@@ -42,6 +42,15 @@ public final class EditorProfileTest {
         assertFalse(EditorProfile.from(TEXT | 0x80, 0).remembersLanguage());
     }
 
+    @Test public void multiLineOnlyForTextWithNewlineFlags() {
+        assertFalse(EditorProfile.isMultiLine(TEXT));
+        assertTrue(EditorProfile.isMultiLine(TEXT | 0x20000));
+        assertTrue(EditorProfile.isMultiLine(TEXT | 0x40000));
+        assertFalse(EditorProfile.isMultiLine(NUMBER | 0x20000));
+        assertTrue(EditorProfile.from(0, 0).clampsCursorToText() == false);
+        assertTrue(EditorProfile.from(TEXT, 0).clampsCursorToText());
+    }
+
     @Test public void enterLabelFromImeAction() {
         assertEquals("search", EditorProfile.from(TEXT, 3).enterLabel);
         assertEquals("send", EditorProfile.from(TEXT, 4).enterLabel);

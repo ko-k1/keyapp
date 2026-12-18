@@ -10,6 +10,8 @@ import android.view.inputmethod.SurroundingText;
 
 import dev.kxki.keyapp.keyboard.DeleteRange;
 
+import java.text.BreakIterator;
+
 /** Small helpers for driving an {@link InputConnection} from IME callbacks. */
 public final class InputConnectionOps {
     private InputConnectionOps() {}
@@ -96,5 +98,55 @@ public final class InputConnectionOps {
 
     public static void sendCursorUpDown(InputConnection connection, int vertical) {
         sendCursorKeys(connection, vertical, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN);
+    }
+
+    /**
+     * Space-drag cursor move that stops at the text edges. A DPAD key the
+     * editor cannot use (caret already at the start/end) is handed to the
+     * app's focus search, which moved focus to neighbouring buttons (voice,
+     * "+", search engine...). Horizontal steps are clamped to the characters
+     * actually before/after the caret; vertical steps are dropped in
+     * single-line fields and when there is no text in that direction.
+     * Editors that report no text (null) keep the unclamped behaviour.
+     */
+    public static void moveCursorWithinText(
+            InputConnection connection, int horizontal, int vertical, boolean multiLine) {
+        sendCursorLeftRight(connection, clampHorizontal(connection, horizontal));
+        sendCursorUpDown(connection, clampVertical(connection, vertical, multiLine));
+    }
+
+    static int clampHorizontal(InputConnection connection, int horizontal) {
+        if (horizontal == 0) return 0;
+        int wanted = Math.abs(horizontal);
+        // Ask for extra code units so surrogate pairs and short grapheme
+        // clusters still count as whole caret steps.
+        int request = wanted * 4 + 16;
+        CharSequence text = horizontal < 0
+                ? connection.getTextBeforeCursor(request, 0)
+                : connection.getTextAfterCursor(request, 0);
+        if (text == null) return horizontal;
+        int available = graphemeCount(text);
+        int steps = Math.min(wanted, available);
+        return horizontal < 0 ? -steps : steps;
+    }
+
+    static int clampVertical(InputConnection connection, int vertical, boolean multiLine) {
+        if (vertical == 0) return 0;
+        if (!multiLine) return 0;
+        CharSequence text = vertical < 0
+                ? connection.getTextBeforeCursor(1, 0)
+                : connection.getTextAfterCursor(1, 0);
+        if (text == null) return vertical;
+        return text.length() == 0 ? 0 : vertical;
+    }
+
+    static int graphemeCount(CharSequence text) {
+        if (text.length() == 0) return 0;
+        BreakIterator iterator = BreakIterator.getCharacterInstance();
+        iterator.setText(text.toString());
+        int count = 0;
+        iterator.first();
+        while (iterator.next() != BreakIterator.DONE) count++;
+        return count;
     }
 }

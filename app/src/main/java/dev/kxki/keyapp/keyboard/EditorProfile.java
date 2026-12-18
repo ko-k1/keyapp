@@ -23,6 +23,8 @@ public final class EditorProfile {
     static final int TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS = 0x000000d0;
     static final int TYPE_TEXT_VARIATION_WEB_PASSWORD = 0x000000e0;
     static final int TYPE_NUMBER_VARIATION_PASSWORD = 0x00000010;
+    static final int TYPE_TEXT_FLAG_MULTI_LINE = 0x00020000;
+    static final int TYPE_TEXT_FLAG_IME_MULTI_LINE = 0x00040000;
 
     // android.view.inputmethod.EditorInfo
     static final int IME_MASK_ACTION = 0x000000ff;
@@ -36,18 +38,34 @@ public final class EditorProfile {
 
     public final Kind kind;
     public final String enterLabel;
+    /** Text field that accepts newlines, so up/down move between lines. */
+    public final boolean multiLine;
 
-    private EditorProfile(Kind kind, String enterLabel) {
+    private EditorProfile(Kind kind, String enterLabel, boolean multiLine) {
         this.kind = kind;
         this.enterLabel = enterLabel;
+        this.multiLine = multiLine;
     }
 
     public static EditorProfile from(int inputType, int imeOptions) {
-        return new EditorProfile(classify(inputType), enterLabel(imeOptions));
+        return new EditorProfile(classify(inputType), enterLabel(imeOptions), isMultiLine(inputType));
     }
 
     public static EditorProfile plainText() {
-        return new EditorProfile(Kind.TEXT, "");
+        return new EditorProfile(Kind.TEXT, "", true);
+    }
+
+    static boolean isMultiLine(int inputType) {
+        if ((inputType & TYPE_MASK_CLASS) != TYPE_CLASS_TEXT) return false;
+        return (inputType & (TYPE_TEXT_FLAG_MULTI_LINE | TYPE_TEXT_FLAG_IME_MULTI_LINE)) != 0;
+    }
+
+    /**
+     * Space-drag stops at the text edges, except in raw editors (terminals)
+     * that report no text and use arrow keys themselves.
+     */
+    public boolean clampsCursorToText() {
+        return kind != Kind.RAW;
     }
 
     static Kind classify(int inputType) {

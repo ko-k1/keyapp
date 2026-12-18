@@ -296,8 +296,13 @@ public final class KeyAppImeService extends InputMethodService
     @Override public void onEditorCursorMove(long token, int horizontal, int vertical) {
         InputConnection connection = connection(token);
         if (connection == null) return;
-        InputConnectionOps.sendCursorLeftRight(connection, horizontal);
-        InputConnectionOps.sendCursorUpDown(connection, vertical);
+        if (profile.clampsCursorToText()) {
+            InputConnectionOps.moveCursorWithinText(
+                    connection, horizontal, vertical, profile.multiLine);
+        } else {
+            InputConnectionOps.sendCursorLeftRight(connection, horizontal);
+            InputConnectionOps.sendCursorUpDown(connection, vertical);
+        }
     }
 
     @Override public void onState(long token, ImeState next) {

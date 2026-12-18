@@ -59,6 +59,38 @@ public final class InputConnectionOpsTest {
         assertEquals(0, fake.deletedAfter);
     }
 
+    @Test public void horizontalMoveStopsAtTextStart() {
+        FakeConnection fake = new FakeConnection("ab");
+        assertEquals(-2, InputConnectionOps.clampHorizontal(fake.proxy(), -5));
+        assertEquals(0, InputConnectionOps.clampHorizontal(new FakeConnection("").proxy(), -1));
+    }
+
+    @Test public void horizontalMoveStopsAtTextEnd() {
+        FakeConnection fake = new FakeConnection("abc");
+        fake.after = "";
+        assertEquals(0, InputConnectionOps.clampHorizontal(fake.proxy(), 3));
+        fake.after = "x";
+        assertEquals(1, InputConnectionOps.clampHorizontal(fake.proxy(), 3));
+    }
+
+    @Test public void horizontalMoveCountsSurrogatePairsAsOneStep() {
+        FakeConnection fake = new FakeConnection("a\uD83D\uDE00");
+        assertEquals(-2, InputConnectionOps.clampHorizontal(fake.proxy(), -4));
+    }
+
+    @Test public void horizontalMoveUnclampedWhenEditorReportsNothing() {
+        FakeConnection fake = new FakeConnection(null);
+        assertEquals(-3, InputConnectionOps.clampHorizontal(fake.proxy(), -3));
+    }
+
+    @Test public void verticalMoveDroppedInSingleLineAndAtEdges() {
+        FakeConnection fake = new FakeConnection("abc");
+        fake.after = "";
+        assertEquals(0, InputConnectionOps.clampVertical(fake.proxy(), -1, false));
+        assertEquals(-1, InputConnectionOps.clampVertical(fake.proxy(), -1, true));
+        assertEquals(0, InputConnectionOps.clampVertical(fake.proxy(), 1, true));
+    }
+
     private static final class FakeConnection {
         final String before;
         String after = "";
