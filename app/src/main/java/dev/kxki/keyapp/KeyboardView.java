@@ -26,6 +26,7 @@ import dev.kxki.keyapp.kana.FlickMap;
 import dev.kxki.keyapp.keyboard.CandidateBar;
 import dev.kxki.keyapp.keyboard.CursorPhysics;
 import dev.kxki.keyapp.keyboard.DeleteRange;
+import dev.kxki.keyapp.keyboard.FlickSlide;
 import dev.kxki.keyapp.keyboard.Haptics;
 import dev.kxki.keyapp.keyboard.KeyFadeTracker;
 import dev.kxki.keyapp.keyboard.KeyLayout;
@@ -144,6 +145,10 @@ public final class KeyboardView extends View {
         String[] flicks;
         boolean flickPreview;
         boolean flickGuide;
+        /** Flick index currently shown in the key, and the one sliding out. */
+        int flickShown;
+        int flickFrom;
+        long flickChangeMs = Long.MIN_VALUE / 2;
 
         PointerState(int id, int kind, KeyLayout.Key key, float x, float y, long eventTime) {
             this.id = id;
@@ -446,12 +451,13 @@ public final class KeyboardView extends View {
         if (keysVisible) drawKeyBackgrounds(canvas);
         drawFades(canvas, now);
         bar.drawLabels(canvas, paint, unavailableNotice);
+        boolean sliding = false;
         if (keysVisible) {
             drawKeyLabels(canvas, now);
-            drawFlickPreviews(canvas);
+            sliding = drawFlickSlides(canvas, now);
         }
         if (resizeMode) drawResizeHandles(canvas);
-        if (!fades.isEmpty()) postOnAnimation(fadeTick);
+        if (!fades.isEmpty() || sliding) postOnAnimation(fadeTick);
     }
 
     private boolean isHighlighted(KeyLayout.Key key) {
@@ -474,6 +480,7 @@ public final class KeyboardView extends View {
         for (int i = 0; i < keys.size(); i++) {
             KeyLayout.Key key = keys.get(i);
             if (key.label.isEmpty()) continue;
+            if (flickStateFor(key) != null) continue; // drawn by drawFlickSlides
             if (isHighlighted(key)) {
                 paint.setColor(KeyboardTheme.PRESSED_LABEL);
             } else {
@@ -511,32 +518,89 @@ public final class KeyboardView extends View {
         }
     }
 
-    private void drawFlickPreviews(Canvas canvas) {
-        float tile = dp(KeyboardTheme.FLICK_TILE_DP);
-        float radius = dp(keyRadiusDp);
-        int[] xs = {0, -1, 0, 1, 0};
-        int[] ys = {0, 0, -1, 0, 1};
+    /** The pointer showing in-key flick feedback for {@code key}, if any. */
+    private PointerState flickStateFor(KeyLayout.Key key) {
+        for (int i = 0; i < pointers.size(); i++) {
+            PointerState state = pointers.valueAt(i);
+            if (state.key == key && state.flickPreview && state.flicks != null) return state;
+        }
+        return null;
+    }
+
+    /**
+     * Flick feedback inside the pressed key: the character slides in the flick
+     * direction as the selection changes. Returns whether a slide is running.
+     */
+    private boolean drawFlickSlides(Canvas canvas, long now) {
+        if (cursorPointerId != MotionEvent.INVALID_POINTER_ID) return false;
+        boolean running = false;
         paint.setTextAlign(Paint.Align.CENTER);
         for (int pointer = 0; pointer < pointers.size(); pointer++) {
             PointerState state = pointers.valueAt(pointer);
             if (!state.flickPreview || state.flicks == null || state.key == null) continue;
-            float x = KeyboardGeometry.clamp(state.key.centerX(), keyboardLeft() + tile * 1.5f,
-                    keyboardRight() - tile * 1.5f);
-            float y = KeyboardGeometry.clamp(state.key.centerY(), tile * 1.5f,
-                    keyboardBoundary() - tile * 1.5f);
-            int selected = FlickMap.flickIndex(
-                    state.x - state.downX, state.y - state.downY, dp(FLICK_THRESHOLD_DP));
-            for (int i = 1; i < state.flicks.length; i++) {
-                if (!state.flickGuide && i != selected) continue;
-                float left = x + xs[i] * tile - tile / 2;
-                float top = y + ys[i] * tile - tile / 2;
-                paint.setColor(i == selected ? KeyboardTheme.HIGHLIGHT : KeyboardTheme.FLICK_GUIDE);
-                canvas.drawRoundRect(left, top, left + tile, top + tile, radius, radius, paint);
-                paint.setColor(i == selected ? KeyboardTheme.PRESSED_LABEL : KeyboardTheme.KEY_LABEL);
-                paint.setTextSize(dp(i == selected ? 24 : 18));
-                canvas.drawText(state.flicks[i], left + tile / 2, centeredY(top + tile / 2), paint);
+            KeyLayout.Key key = state.key;
+            float progress = FlickSlide.progress(now - state.flickChangeMs);
+            if (progress < 1f) running = true;
+            canvas.save();
+            canvas.clipRect(key.left, key.top, key.right, key.bottom);
+            if (state.flickGuide && state.flickShown == 0) drawFlickHints(canvas, state);
+            int[] motion = FlickSlide.motion(state.flickFrom, state.flickShown);
+            float travelX = key.width() * 0.6f;
+            float travelY = key.height() * 0.6f;
+            int labelSize = Math.round(dp(KeyboardTheme.KEY_LABEL_DP + 4));
+            if (progress < 1f && state.flickFrom != state.flickShown) {
+                paint.setColor(KeyboardTheme.withAlpha(KeyboardTheme.PRESSED_LABEL,
+                        Math.round(255 * (1f - progress))));
+                paint.setTextSize(labelSize);
+                canvas.drawText(flickLabel(state, state.flickFrom),
+                        key.centerX() + motion[0] * travelX * progress,
+                        centeredY(key.centerY() + motion[1] * travelY * progress), paint);
             }
+            float rest = 1f - progress;
+            paint.setColor(KeyboardTheme.withAlpha(KeyboardTheme.PRESSED_LABEL,
+                    Math.round(255 * progress)));
+            paint.setTextSize(labelSize);
+            canvas.drawText(flickLabel(state, state.flickShown),
+                    key.centerX() - motion[0] * travelX * rest,
+                    centeredY(key.centerY() - motion[1] * travelY * rest), paint);
+            canvas.restore();
         }
+        return running;
+    }
+
+    /** Hold hint: the four flick characters, faint, at the key's edges. */
+    private void drawFlickHints(Canvas canvas, PointerState state) {
+        KeyLayout.Key key = state.key;
+        float inset = dp(9);
+        paint.setColor(KeyboardTheme.FLICK_HINT);
+        paint.setTextSize(dp(KeyboardTheme.KEY_LABEL_MIN_DP + 2));
+        for (int i = 1; i < state.flicks.length && i < 5; i++) {
+            float x = key.centerX() + FlickSlide.dirX(i) * (key.width() / 2f - inset);
+            float y = key.centerY() + FlickSlide.dirY(i) * (key.height() / 2f - inset);
+            canvas.drawText(state.flicks[i], x, centeredY(y), paint);
+        }
+    }
+
+    private String flickLabel(PointerState state, int index) {
+        if (index > 0 && index < state.flicks.length) return state.flicks[index];
+        return state.key.label.isEmpty() ? state.flicks[0] : state.key.label;
+    }
+
+    /** Starts a slide when the pointer's flick selection changes. */
+    private void updateFlickSelection(PointerState state) {
+        int selected = FlickMap.flickIndex(
+                state.x - state.downX, state.y - state.downY, dp(FLICK_THRESHOLD_DP));
+        if (selected >= state.flicks.length) selected = 0;
+        if (selected == state.flickShown) return;
+        long now = SystemClock.uptimeMillis();
+        // Mid-slide re-change: the outgoing glyph is whatever is mostly visible.
+        if (FlickSlide.progress(now - state.flickChangeMs) >= 0.5f) {
+            state.flickFrom = state.flickShown;
+        }
+        state.flickShown = selected;
+        state.flickChangeMs = now;
+        if (state.flickFrom == state.flickShown) state.flickChangeMs = Long.MIN_VALUE / 2;
+        haptics.cursorTick();
     }
 
     private void drawResizeHandles(Canvas canvas) {
@@ -722,7 +786,13 @@ public final class KeyboardView extends View {
                     cancelPending(state);
                     if (state.flicks != null && flickPreviewEnabled) state.flickPreview = true;
                 }
-                if (state.flickPreview) invalidate();
+                state.x = x;
+                state.y = y;
+                if (state.flickPreview) {
+                    updateFlickSelection(state);
+                    invalidate();
+                }
+                continue;
             }
             state.x = x;
             state.y = y;

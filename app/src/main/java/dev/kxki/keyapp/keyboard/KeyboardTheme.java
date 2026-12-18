@@ -19,7 +19,6 @@ public final class KeyboardTheme {
     public static final float CANDIDATE_ROW_DP = 36f;
     public static final float PRIVACY_BADGE_DP = 34f;
     public static final float EXPAND_BUTTON_DP = 38f;
-    public static final float FLICK_TILE_DP = 48f;
     public static final float CURSOR_STEP_DP = 12f;
     public static final float CURSOR_ACCELERATION_DP_PER_SECOND = 1200f;
     public static final float KEY_LABEL_DP = 18f;
@@ -41,7 +40,7 @@ public final class KeyboardTheme {
     public static final int PRIVATE_BADGE = 0xffffcc6e;
     public static final int NORMAL_BADGE = 0xffb4bed2;
     public static final int WARNING_TEXT = 0xffffc278;
-    public static final int FLICK_GUIDE = KEY_BACKGROUND;
+    public static final int FLICK_HINT = 0x8cdcdce6;
     public static final int RESIZE_FRAME = 0xebe6e6f0;
 
     public static int keyBackground(boolean highlighted) {

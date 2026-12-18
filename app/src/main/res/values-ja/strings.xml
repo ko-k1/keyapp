@@ -3,7 +3,7 @@
     <string name="app_name">KeyApp</string>
     <string name="ime_name">KeyApp オフライン日本語キーボード</string>
     <string name="always_private">常にプライベートモードを使う</string>
-    <string name="show_flick_previews">日本語フリックプレビューを表示</string>
+    <string name="show_flick_previews">フリック方向のスライドアニメーションを表示</string>
     <string name="key_spacing">キー間隔: %1$d dp</string>
     <string name="key_roundness">角丸: %1$d dp</string>
     <string name="resize_keyboard">キーボードサイズ変更</string>
