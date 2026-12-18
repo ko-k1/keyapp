@@ -17,7 +17,9 @@ if ! command -v sdkmanager >/dev/null; then
   exit 1
 fi
 
-yes | sdkmanager --licenses >/dev/null
+# Not `yes | sdkmanager`: with pipefail, `yes` dying of SIGPIPE once
+# sdkmanager stops reading fails the pipeline (exit 141) and set -e exits.
+sdkmanager --licenses < <(yes) >/dev/null
 sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
 # The aapt2 that AGP downloads is x86_64-only. On aarch64 use a native one:
