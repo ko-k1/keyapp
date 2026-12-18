@@ -67,12 +67,31 @@ public final class KeyPlacerTest {
         for (String value : new String[] {"t", "y", "p", "a", "g", "h", "l", "z", "b", "m"}) {
             assertEquals(value, width, find(keys, value).width(), EPSILON);
         }
-        // The widest half (5 keys + 1 offset on row 3) fills the half exactly.
+    }
+
+    @Test public void splitUsesNaturalStaggerInBothHalves() {
+        List<KeyLayout.Key> keys = KeyLayout.build(input(KeyboardMode.english(), true));
+        float pitch = find(keys, "q").width() + 6f;
         float halfWidth = (952f - 200f) / 2f;
+        float leftEdge = 24f + halfWidth;
+        float rightEdge = 976f - halfWidth;
+        // Home row half a key in on both sides of the gap.
+        assertEquals(find(keys, "q").left + pitch / 2f, find(keys, "a").left, EPSILON);
+        assertEquals(find(keys, "y").left + pitch / 2f, find(keys, "h").left, EPSILON);
+        // Bottom letters start under the home row's second half like a phone QWERTY.
+        assertEquals(find(keys, "h").left, find(keys, "b").left, EPSILON);
+        // Wide shift/delete reach the outer edges; g, v and space fill to the gap.
+        assertEquals(24f, find(keys, "#shift").left, EPSILON);
+        assertEquals(976f, find(keys, "#del").right, EPSILON);
         assertEquals(976f, find(keys, "p").right, EPSILON);
-        assertEquals(24f + halfWidth, find(keys, "t").right, EPSILON);
-        // Stagger: row 2's right half starts half a pitch in.
-        assertEquals(find(keys, "y").left + (width + 6f) / 2f, find(keys, "h").left, EPSILON);
+        assertEquals(leftEdge, find(keys, "g").right, EPSILON);
+        assertEquals(leftEdge, find(keys, "v").right, EPSILON);
+        assertEquals(find(keys, "g").right - pitch / 2f, find(keys, "t").right, EPSILON);
+        // The gap follows the stagger: t|y, g|h and v|b are equally far apart.
+        float topGap = find(keys, "y").left - find(keys, "t").right;
+        assertEquals(topGap, find(keys, "h").left - find(keys, "g").right, EPSILON);
+        assertEquals(topGap, find(keys, "b").left - find(keys, "v").right, EPSILON);
+        assertTrue(find(keys, "y").left >= rightEdge);
     }
 
     @Test public void splitDividesQwertyFiveFive() {
@@ -89,14 +108,29 @@ public final class KeyPlacerTest {
         assertEquals(2, spaces);
     }
 
-    @Test public void splitTwelveKeyKeepsThePadTogether() {
+    @Test public void splitTwelveKeyPutsThePadUnderTheRightThumb() {
         List<KeyLayout.Key> keys = KeyLayout.build(input(KeyboardMode.japaneseKana(), true));
         for (String kana : new String[] {"あ", "か", "さ", "た", "な", "は", "ま", "や", "ら", "わ"}) {
-            assertTrue(kana + " belongs to the left pad", find(keys, kana).right < 500f);
+            assertTrue(kana + " belongs to the right pad", find(keys, kana).left > 500f);
         }
-        assertTrue(find(keys, "#del").left > 500f);
-        assertTrue(find(keys, "#clip").left > 500f);
-        assertTrue(find(keys, "#clip").right < find(keys, "#del").left);
+        // Normal key order is kept; only a gap opens after the first column.
+        assertEquals(24f, find(keys, "#clip").left, EPSILON);
+        assertEquals(24f, find(keys, "#en").left, EPSILON);
+        assertEquals(24f, find(keys, "#num").left, EPSILON);
+        assertTrue(find(keys, "#clip").right < 500f);
+        assertTrue(find(keys, "あ").right < find(keys, "か").left);
+        assertTrue(find(keys, "さ").right < find(keys, "#del").left);
+        assertEquals(976f, find(keys, "#del").right, EPSILON);
+        assertEquals(find(keys, "あ").width(), find(keys, "#clip").width(), EPSILON);
+    }
+
+    @Test public void splitNumberPadFollowsTheKanaPad() {
+        List<KeyLayout.Key> keys = KeyLayout.build(input(KeyboardMode.japaneseNumbers(), true));
+        for (String digit : new String[] {"1", "5", "9", "0"}) {
+            assertTrue(digit, find(keys, digit).left > 500f);
+        }
+        assertEquals(24f, find(keys, "#jp").left, EPSILON);
+        assertEquals(24f, find(keys, "-").left, EPSILON);
     }
 
     @Test public void returnSpansTwoRowsOnTheKanaPad() {

@@ -44,6 +44,10 @@ public final class KeySpec {
         return new KeySpec(label, value, weight, rows, spacer);
     }
 
+    public KeySpec withWeight(float newWeight) {
+        return new KeySpec(label, value, newWeight, rowSpan, spacer);
+    }
+
     /** Single-character keys whose value equals the label (letters, digits, kana). */
     public static KeySpec[] chars(String text) {
         KeySpec[] keys = new KeySpec[text.codePointCount(0, text.length())];

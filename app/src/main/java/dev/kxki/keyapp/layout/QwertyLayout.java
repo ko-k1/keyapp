@@ -7,20 +7,31 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/** Raw US QWERTY panel. Split mode divides it 5|5 with the usual stagger. */
+/** Raw US QWERTY panel. Split mode divides it t|y, g|h, v|b with natural stagger. */
 public final class QwertyLayout implements KeyboardLayoutProvider {
     @Override public KeyboardLayoutId id() { return KeyboardLayoutId.QWERTY; }
 
     @Override public List<RowSpec> rows(KeyLayout.Input in) {
         boolean shifted = in.mode.shifted;
+        KeySpec[] top = letters("qwertyuiop", shifted);
+        KeySpec[] home = letters("asdfghjkl", shifted);
+        KeySpec[] bottom = letters("zxcvbnm", shifted);
+        KeySpec shift = KeySpec.key(shifted ? "⇪" : "⇧", "#shift");
+        KeySpec delete = KeySpec.key("⌫", "#del");
         List<RowSpec> rows = new ArrayList<>(4);
-        rows.add(RowSpec.of(letters("qwertyuiop", shifted)).splitAt(5));
-        rows.add(RowSpec.of(letters("asdfghjkl", shifted)).splitAt(5).rightOffset(0.5f));
-        List<KeySpec> third = new ArrayList<>();
-        third.add(KeySpec.key(shifted ? "⇪" : "⇧", "#shift"));
-        third.addAll(Arrays.asList(letters("zxcvbnm", shifted)));
-        third.add(KeySpec.key("⌫", "#del"));
-        rows.add(RowSpec.of(third).splitAt(5).rightOffset(1f));
+        if (in.split) {
+            rows.add(Rows.splitTopRow(top));
+            rows.add(Rows.splitHomeRow(home));
+            rows.add(Rows.splitShiftRow(shift, bottom, delete));
+        } else {
+            rows.add(RowSpec.of(top));
+            rows.add(RowSpec.of(home));
+            List<KeySpec> third = new ArrayList<>();
+            third.add(shift);
+            third.addAll(Arrays.asList(bottom));
+            third.add(delete);
+            rows.add(RowSpec.of(third));
+        }
         rows.add(Rows.spaceRow(in.split,
                 KeySpec.key("123", "#sym"), KeySpec.key("かな", "#jp"),
                 KeySpec.key("clip", "#clip"),

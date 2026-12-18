@@ -5,7 +5,7 @@ import dev.kxki.keyapp.keyboard.KeyLayout;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Symbols panel (both shift layers); split mirrors QWERTY. */
+/** Symbols panel (both shift layers); split mirrors QWERTY's natural stagger. */
 public final class SymbolsLayout implements KeyboardLayoutProvider {
     private final boolean shifted;
 
@@ -18,19 +18,21 @@ public final class SymbolsLayout implements KeyboardLayoutProvider {
     }
 
     @Override public List<RowSpec> rows(KeyLayout.Input in) {
+        KeySpec[] first = KeySpec.chars(shifted ? "~`|^_=\\/[]" : "1234567890");
+        KeySpec[] second = KeySpec.chars(shifted ? "{}<>€£¥©®™" : "@#$%&*-+()");
+        KeySpec[] third = KeySpec.chars(shifted ? "•√π÷×°¶" : ",?!'\":;");
+        KeySpec shift = KeySpec.key(shifted ? "⇪" : "⇧", "#shift");
+        KeySpec delete = KeySpec.key("⌫", "#del");
         List<RowSpec> rows = new ArrayList<>(4);
-        if (shifted) {
-            rows.add(RowSpec.of(KeySpec.chars("~`|^_=\\/[]")).splitAt(5));
-            rows.add(RowSpec.of(KeySpec.chars("{}<>€£¥©®™")).splitAt(5));
-            rows.add(RowSpec.of(Rows.concat(new KeySpec[]{KeySpec.key("⇪", "#shift")},
-                    KeySpec.chars("•√π÷×°¶"), new KeySpec[]{KeySpec.key("⌫", "#del")}))
-                    .splitAt(5).rightOffset(1f));
+        if (in.split) {
+            // Both upper rows have ten keys, so they line up like QWERTY's top row.
+            rows.add(Rows.splitTopRow(first));
+            rows.add(Rows.splitTopRow(second));
+            rows.add(Rows.splitShiftRow(shift, third, delete));
         } else {
-            rows.add(RowSpec.of(KeySpec.chars("1234567890")).splitAt(5));
-            rows.add(RowSpec.of(KeySpec.chars("@#$%&*-+()")).splitAt(5));
-            rows.add(RowSpec.of(Rows.concat(new KeySpec[]{KeySpec.key("⇧", "#shift")},
-                    KeySpec.chars(",?!'\":;"), new KeySpec[]{KeySpec.key("⌫", "#del")}))
-                    .splitAt(5).rightOffset(1f));
+            rows.add(RowSpec.of(first));
+            rows.add(RowSpec.of(second));
+            rows.add(RowSpec.of(Rows.concat(new KeySpec[]{shift}, third, new KeySpec[]{delete})));
         }
         rows.add(Rows.spaceRow(in.split,
                 KeySpec.key("ABC", "#abc"), KeySpec.key("clip", "#clip"),
