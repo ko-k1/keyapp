@@ -22,7 +22,7 @@ public final class KeyLayoutTest {
 
     @Test public void emptyClipboardPutsPlaceholderOnItsOwnRow() {
         KeyLayout.Input in = input();
-        in.clipboard = true;
+        in.mode = KeyboardMode.initial().withClipboard(true);
         List<KeyLayout.Key> keys = KeyLayout.build(in);
         assertEquals(4, keys.size());
         assertEquals("#clear", keys.get(0).value);
@@ -34,7 +34,7 @@ public final class KeyLayoutTest {
 
     @Test public void clipboardHistoryRowsFollowTheHeader() {
         KeyLayout.Input in = input();
-        in.clipboard = true;
+        in.mode = KeyboardMode.initial().withClipboard(true);
         in.clipboardHistory = Arrays.asList("one", "two");
         List<KeyLayout.Key> keys = KeyLayout.build(in);
         assertEquals(5, keys.size());
@@ -55,7 +55,7 @@ public final class KeyLayoutTest {
 
     @Test public void hitTestFindsKeysAndRejectsOutside() {
         KeyLayout.Input in = input();
-        in.clipboard = true;
+        in.mode = KeyboardMode.initial().withClipboard(true);
         List<KeyLayout.Key> keys = KeyLayout.build(in);
         KeyLayout.Key header = keys.get(0);
         assertEquals(0, KeyLayout.hitTest(keys,

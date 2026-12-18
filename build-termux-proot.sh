@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Builds KeyApp inside Termux proot. Extra arguments are Gradle tasks/flags;
+# default: testDebugUnitTest assembleDebug.
 set -euo pipefail
 
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/android-sdk}
@@ -18,4 +20,28 @@ fi
 yes | sdkmanager --licenses >/dev/null
 sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-./gradlew assembleDebug
+# The aapt2 that AGP downloads is x86_64-only. On aarch64 use a native one:
+# $AAPT2 if set, else the first candidate that actually runs.
+extra=()
+if [[ -n "${AAPT2:-}" ]]; then
+  extra+=("-Pandroid.aapt2FromMavenOverride=$AAPT2")
+elif [[ "$(uname -m)" == "aarch64" ]]; then
+  for candidate in \
+      "$ANDROID_HOME/build-tools/35.0.0/aapt2" \
+      /data/data/com.termux/files/usr/bin/aapt2 \
+      "$(command -v aapt2 || true)"; do
+    if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" version >/dev/null 2>&1; then
+      extra+=("-Pandroid.aapt2FromMavenOverride=$candidate")
+      break
+    fi
+  done
+  if [[ ${#extra[@]} -eq 0 ]]; then
+    echo "No runnable aarch64 aapt2 found. Install one (Termux: pkg install aapt2) or set AAPT2=/path/to/aapt2."
+    exit 1
+  fi
+fi
+
+if [[ $# -eq 0 ]]; then
+  set -- testDebugUnitTest assembleDebug
+fi
+./gradlew ${extra[@]+"${extra[@]}"} "$@"

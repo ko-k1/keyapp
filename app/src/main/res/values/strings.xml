@@ -58,4 +58,12 @@
     <string name="onboarding_selected_yes">✓ KeyApp is selected</string>
     <string name="onboarding_selected_no">○ KeyApp is not selected yet</string>
     <string name="keyboard_content_description">KeyApp keyboard. Candidates above, keys below.</string>
+    <string name="kana_only_notice">Kana only · Mozc unavailable</string>
+    <string name="word_exists">Already registered</string>
+    <string name="section_layout">Layout</string>
+    <string name="split_keyboard">Split keyboard</string>
+    <string name="split_off">Off</string>
+    <string name="split_auto">Wide screens only (landscape, tablets)</string>
+    <string name="split_on">Always</string>
+    <string name="split_gap">Split gap: %1$d%%</string>
 </resources>

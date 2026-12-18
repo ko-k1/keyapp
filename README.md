@@ -36,8 +36,15 @@ source ~/.bashrc
 yes | sdkmanager --licenses
 sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 cd keyapp
-./gradlew testDebugUnitTest assembleDebug
+./build-termux-proot.sh            # = testDebugUnitTest assembleDebug
 ```
+
+On aarch64 the aapt2 that Gradle downloads cannot run.
+`build-termux-proot.sh` finds a native one (SDK build-tools, Termux
+`pkg install aapt2`, or `AAPT2=/path/to/aapt2`) and passes it as
+`-Pandroid.aapt2FromMavenOverride`. To call `./gradlew` directly, put that
+property in `~/.gradle/gradle.properties`; never in the project file, which
+CI and x86_64 machines share.
 
 APK output:
 

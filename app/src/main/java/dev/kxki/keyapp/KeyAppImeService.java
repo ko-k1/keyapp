@@ -1,7 +1,7 @@
 package dev.kxki.keyapp;
 
-import android.content.SharedPreferences;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.inputmethodservice.InputMethodService;
@@ -12,42 +12,48 @@ import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 
-import java.util.ArrayList;
-import java.util.List;
-
 import dev.kxki.keyapp.clipboard.ClipboardCaptureController;
 import dev.kxki.keyapp.english.EnglishTextRules;
-import dev.kxki.keyapp.ime.ImeCandidate;
 import dev.kxki.keyapp.ime.ImeListener;
 import dev.kxki.keyapp.ime.ImeState;
 import dev.kxki.keyapp.ime.InputConnectionOps;
 import dev.kxki.keyapp.ime.TextEngine;
 import dev.kxki.keyapp.ime.TextEngineFactory;
 import dev.kxki.keyapp.keyboard.DeleteRange;
+import dev.kxki.keyapp.keyboard.EditorProfile;
+import dev.kxki.keyapp.keyboard.KeyboardMode;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
-import dev.kxki.keyapp.prefs.PrefsKeys;
 import dev.kxki.keyapp.privacy.PrivacyPolicy;
 
 public final class KeyAppImeService extends InputMethodService
         implements KeyboardView.OnKeyboardAction, ImeListener {
+    private static final int DEFAULT_HEIGHT_DP = 300;
 
     private TextEngine controller;
     private KeyboardView keyboard;
     private ClipboardCaptureController clipboard;
+    private SharedPreferences preferences;
     private ImeState state;
     private long activeToken;
     private boolean forcedPrivate;
     private boolean manualPrivate;
     private long lastSpaceMs = Long.MIN_VALUE;
+    private EditorProfile profile = EditorProfile.plainText();
+    /**
+     * Main-thread mirror of "the editor holds our composing region". Lets
+     * onUpdateSelection tell a user tap outside the composition apart from
+     * the cursor moves our own edits cause.
+     */
+    private boolean composingActive;
 
     @Override public void onCreate() {
         super.onCreate();
+        preferences = KeyboardPrefsRepository.prefs(this);
         controller = TextEngineFactory.create(this, this);
         clipboard = new ClipboardCaptureController(this);
         clipboard.setOnChanged(this::updateClipboardView);
         clipboard.start();
-        manualPrivate = KeyboardPrefsRepository.isManualPrivate(
-                getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE));
+        manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
         clipboard.setPrivate(manualPrivate);
     }
 
@@ -55,26 +61,34 @@ public final class KeyAppImeService extends InputMethodService
         keyboard = new KeyboardView(this);
         keyboard.setAction(this);
         keyboard.setClipboardHistory(clipboard.history());
-        KeyboardPrefsRepository.applyTo(
-                getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE), keyboard);
+        keyboard.setSettings(KeyboardPrefsRepository.loadSettings(preferences));
         loadKeyboardSize();
         if (state != null) applyState(state);
         Window window = getWindow().getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.getDecorView().setBackgroundColor(Color.TRANSPARENT);
-        if (Build.VERSION.SDK_INT >= 31) {
-            window.setBackgroundBlurRadius(30);
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.getDecorView().setBackgroundColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 31) window.setBackgroundBlurRadius(30);
         }
         return keyboard;
     }
 
+    /**
+     * The landscape extract (fullscreen) UI would cover the app and squeeze
+     * the keyboard; KeyApp always types into the app's own field. Landscape
+     * is where split mode is most useful, so it needs the full width.
+     */
+    @Override public boolean onEvaluateFullscreenMode() {
+        return false;
+    }
+
     @Override public void onWindowShown() {
         super.onWindowShown();
-        KeyboardPrefsRepository.applyTo(
-                getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE), keyboard);
-        loadKeyboardSize();
-        manualPrivate = KeyboardPrefsRepository.isManualPrivate(
-                getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE));
+        if (keyboard != null) {
+            keyboard.setSettings(KeyboardPrefsRepository.loadSettings(preferences));
+            loadKeyboardSize();
+        }
+        manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
         clipboard.setPrivate(forcedPrivate || manualPrivate);
         clipboard.capture();
     }
@@ -82,13 +96,31 @@ public final class KeyAppImeService extends InputMethodService
     @Override public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
         forcedPrivate = PrivacyPolicy.isSensitive(attribute);
-        SharedPreferences preferences = getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
         manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
         clipboard.setPrivate(forcedPrivate || manualPrivate);
         activeToken = controller.begin(forcedPrivate || manualPrivate);
+        composingActive = false;
         lastSpaceMs = Long.MIN_VALUE;
-        if (keyboard != null) keyboard.resetForInput();
         clipboard.capture();
+    }
+
+    @Override public void onStartInputView(EditorInfo attribute, boolean restarting) {
+        super.onStartInputView(attribute, restarting);
+        EditorProfile next = attribute == null
+                ? EditorProfile.plainText()
+                : EditorProfile.from(attribute.inputType, attribute.imeOptions);
+        boolean sameField = restarting && next.kind == profile.kind;
+        profile = next;
+        if (keyboard == null) return;
+        keyboard.setEnterLabel(profile.enterLabel);
+        // A restart of the same field (chat apps reset it after "send") keeps
+        // the user's panel; a new field picks one from its input type.
+        if (!sameField) {
+            keyboard.resetForInput(profile.initialMode(
+                    KeyboardPrefsRepository.lastJapanese(preferences)));
+        }
+        // begin() reset the engine to non-Japanese; re-sync it with the panel.
+        controller.setJapanese(keyboard.mode().japanese);
         refreshAutoCaps();
     }
 
@@ -98,6 +130,7 @@ public final class KeyAppImeService extends InputMethodService
         controller.abandon();
         activeToken = 0;
         state = null;
+        composingActive = false;
         lastSpaceMs = Long.MIN_VALUE;
         super.onFinishInput();
     }
@@ -113,33 +146,78 @@ public final class KeyAppImeService extends InputMethodService
         super.onDestroy();
     }
 
-    @Override public void onKana(String kana) { lastSpaceMs = Long.MIN_VALUE; controller.kana(kana); }
+    /**
+     * When the user taps outside the composing text the editor commits it
+     * where it is; the engine must forget it, or the next kana would be
+     * composed together with stale text at the new cursor.
+     */
+    @Override public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart,
+            int newSelEnd, int candidatesStart, int candidatesEnd) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
+                candidatesStart, candidatesEnd);
+        if (composingActive && candidatesStart >= 0
+                && (newSelStart < candidatesStart || newSelEnd > candidatesEnd)) {
+            InputConnection connection = getCurrentInputConnection();
+            if (connection != null) connection.finishComposingText();
+            composingActive = false;
+            activeToken = controller.resetComposition();
+        }
+        // lastSpaceMs is deliberately kept: our own space commit reports a
+        // selection change too, and double-space must survive it.
+        if (newSelStart != oldSelStart || newSelEnd != oldSelEnd) refreshAutoCaps();
+    }
+
+    // ------------------------------------------------------ keyboard actions
+
+    @Override public void onKana(String kana) {
+        lastSpaceMs = Long.MIN_VALUE;
+        controller.kana(kana);
+    }
+
     @Override public void onKanaModifier() { controller.modifyKana(); }
+
     @Override public void onBackspace(boolean japanese) {
         lastSpaceMs = Long.MIN_VALUE;
         controller.backspace(japanese);
     }
+
     @Override public void onDeleteRange(DeleteRange range) {
         lastSpaceMs = Long.MIN_VALUE;
         controller.deleteRange(range);
     }
+
     @Override public void onSpace(boolean japanese) {
         if (!japanese && tryDoubleSpacePeriod()) return;
         lastSpaceMs = japanese ? Long.MIN_VALUE : SystemClock.uptimeMillis();
         controller.space(japanese);
     }
+
     @Override public void onCursorMove(int horizontal, int vertical) {
         controller.moveCursor(horizontal, vertical);
     }
+
     @Override public void onEnter() {
         lastSpaceMs = Long.MIN_VALUE;
         controller.enter();
     }
+
     @Override public void onRawText(String text) {
         lastSpaceMs = Long.MIN_VALUE;
         controller.rawText(text);
     }
-    @Override public void onJapaneseChanged(boolean enabled) { controller.setJapanese(enabled); }
+
+    @Override public void onModeChanged(KeyboardMode mode) {
+        controller.setJapanese(mode.japanese);
+        // Only a deliberate language choice in a prose field is remembered:
+        // the number pad of a PIN field must not flip the next chat to kana.
+        boolean languageKey = mode.isEnglishPanel() || mode.isFlickEntry();
+        if (languageKey && profile.remembersLanguage()) {
+            KeyboardPrefsRepository.setLastJapanese(preferences, mode.japanese);
+        }
+        lastSpaceMs = Long.MIN_VALUE;
+        refreshAutoCaps();
+    }
+
     @Override public void onCandidate(int candidateId) { controller.selectCandidate(candidateId); }
 
     @Override public void onClipboardClear() {
@@ -147,7 +225,7 @@ public final class KeyAppImeService extends InputMethodService
     }
 
     @Override public void onAddWordRequested() {
-        String reading = "";
+        String reading;
         try {
             reading = controller.composingReading();
         } catch (RuntimeException ignored) {
@@ -166,7 +244,6 @@ public final class KeyAppImeService extends InputMethodService
     }
 
     @Override public void onPrivateModeToggle() {
-        SharedPreferences preferences = getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
         boolean manual = !KeyboardPrefsRepository.isManualPrivate(preferences);
         KeyboardPrefsRepository.setManualPrivate(preferences, manual);
         manualPrivate = manual;
@@ -174,15 +251,19 @@ public final class KeyAppImeService extends InputMethodService
         controller.setPrivateMode(forcedPrivate || manual);
     }
 
+    // ------------------------------------------------------- engine callbacks
+
     @Override public void onComposing(long token, String text, int cursor) {
         InputConnection connection = connection(token);
         if (connection == null) return;
+        composingActive = !text.isEmpty();
         InputConnectionOps.setComposingText(connection, text, cursor);
     }
 
     @Override public void onCommit(long token, String text) {
         InputConnection connection = connection(token);
         if (connection != null) connection.commitText(text, 1);
+        composingActive = false;
         refreshAutoCaps();
     }
 
@@ -196,15 +277,19 @@ public final class KeyAppImeService extends InputMethodService
         InputConnection connection = connection(token);
         if (connection == null) return;
         InputConnectionOps.deleteRange(connection, range);
+        refreshAutoCaps();
     }
 
     @Override public void onFinishComposing(long token) {
         InputConnection connection = connection(token);
         if (connection != null) connection.finishComposingText();
+        composingActive = false;
     }
 
     @Override public void onEditorAction(long token) {
         if (connection(token) == null) return;
+        // Performs the editor's action (search/send/next...) unless the field
+        // opts out, otherwise sends a newline.
         sendKeyChar('\n');
     }
 
@@ -222,13 +307,7 @@ public final class KeyAppImeService extends InputMethodService
     }
 
     private void applyState(ImeState next) {
-        if (keyboard == null) return;
-        List<KeyboardView.Candidate> display = new ArrayList<>(next.candidates.size());
-        for (ImeCandidate candidate : next.candidates) {
-            display.add(new KeyboardView.Candidate(
-                    candidate.id, candidate.value, candidate.label, candidate.focused));
-        }
-        keyboard.setMozcState(display, next.available, next.privateMode);
+        if (keyboard != null) keyboard.setImeState(next.candidates, next.available, next.privateMode);
     }
 
     private InputConnection connection(long token) {
@@ -239,32 +318,38 @@ public final class KeyAppImeService extends InputMethodService
         if (keyboard != null) keyboard.setClipboardHistory(clipboard.history());
     }
 
+    // ----------------------------------------------------- English helpers
+
     /** Converts a fast second space into ". " on the English panel. */
     private boolean tryDoubleSpacePeriod() {
-        SharedPreferences preferences =
-                getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
-        if (!KeyboardPrefsRepository.doubleSpacePeriodEnabled(preferences, true)) return false;
+        if (!profile.allowsDoubleSpacePeriod()
+                || !KeyboardPrefsRepository.doubleSpacePeriodEnabled(preferences, true)) {
+            return false;
+        }
         InputConnection connection = getCurrentInputConnection();
         if (connection == null || activeToken == 0) return false;
         CharSequence before;
         try {
             before = connection.getTextBeforeCursor(2, 0);
-        } catch (Exception ignored) {
+        } catch (RuntimeException ignored) {
             return false;
         }
         long now = SystemClock.uptimeMillis();
         if (!EnglishTextRules.isDoubleSpace(now, lastSpaceMs, before)) return false;
+        boolean began = false;
         try {
-            connection.beginBatchEdit();
+            began = connection.beginBatchEdit();
             connection.deleteSurroundingText(1, 0);
             connection.commitText(". ", 1);
         } catch (RuntimeException ignored) {
             return false;
         } finally {
-            try {
-                connection.endBatchEdit();
-            } catch (RuntimeException ignored) {
-                // Batch bookkeeping must never break typing.
+            if (began) {
+                try {
+                    connection.endBatchEdit();
+                } catch (RuntimeException ignored) {
+                    // Batch bookkeeping must never break typing.
+                }
             }
         }
         lastSpaceMs = Long.MIN_VALUE;
@@ -272,18 +357,19 @@ public final class KeyAppImeService extends InputMethodService
         return true;
     }
 
-    /** Enables shift at sentence starts on the English panel. */
+    /** Enables shift at sentence starts on the English panel of prose fields. */
     private void refreshAutoCaps() {
         if (keyboard == null || !keyboard.isEnglishPanel()) return;
-        SharedPreferences preferences =
-                getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
-        if (!KeyboardPrefsRepository.autoCapsEnabled(preferences, false)) return;
+        if (!profile.allowsAutoCaps()
+                || !KeyboardPrefsRepository.autoCapsEnabled(preferences, false)) {
+            return;
+        }
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return;
         CharSequence before;
         try {
             before = connection.getTextBeforeCursor(EnglishTextRules.AUTO_CAPS_LOOKBACK, 0);
-        } catch (Exception ignored) {
+        } catch (RuntimeException ignored) {
             return;
         }
         if (before == null) return;
@@ -291,9 +377,10 @@ public final class KeyAppImeService extends InputMethodService
     }
 
     private void loadKeyboardSize() {
-        if (keyboard != null) keyboard.setKeyboardFrame(
+        if (keyboard == null) return;
+        keyboard.setKeyboardFrame(
                 KeyboardPrefsRepository.loadWidth(this),
-                KeyboardPrefsRepository.loadHeight(this, 300),
+                KeyboardPrefsRepository.loadHeight(this, DEFAULT_HEIGHT_DP),
                 KeyboardPrefsRepository.loadLeft(this),
                 KeyboardPrefsRepository.loadBottomGap(this));
     }

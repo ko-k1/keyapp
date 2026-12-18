@@ -38,7 +38,7 @@ public final class KeyboardResizeActivity extends Activity {
         keyboard = new KeyboardView(this);
         keyboard.setResizeMode(true);
         SharedPreferences preferences = KeyboardPrefsRepository.prefs(this);
-        KeyboardPrefsRepository.applyTo(preferences, keyboard);
+        keyboard.setSettings(KeyboardPrefsRepository.loadSettings(preferences));
         keyboard.setKeyboardFrame(KeyboardPrefsRepository.loadWidth(this),
                 KeyboardPrefsRepository.loadHeight(this, 300),
                 KeyboardPrefsRepository.loadLeft(this),

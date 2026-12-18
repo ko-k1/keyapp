@@ -47,7 +47,10 @@ public final class SessionManager {
 
     public boolean ensureSession(long revision, boolean privateMode) {
         if (sessionId != 0 && transport.isAvailable()) return true;
-        if (!transport.open()) return false;
+        if (!transport.open()) {
+            sessionId = 0;
+            return false;
+        }
         ProtoCommands.Input input = ProtoCommands.Input.newBuilder()
                 .setType(ProtoCommands.Input.CommandType.CREATE_SESSION)
                 .setRequest(request(privateMode))
@@ -62,10 +65,19 @@ public final class SessionManager {
             return false;
         }
         sessionId = created.getOutput().getId();
-        sendCommand(ProtoCommands.SessionCommand.newBuilder()
+        // TURN_ON_IME must succeed before the session is considered active.
+        // A new session starts with an empty composition; callers that held
+        // composition state must restore it explicitly (see controller).
+        ProtoCommands.Command turnedOn = sendCommand(ProtoCommands.SessionCommand.newBuilder()
                 .setType(ProtoCommands.SessionCommand.CommandType.TURN_ON_IME)
                 .setCompositionMode(ProtoCommands.CompositionMode.HIRAGANA)
                 .build(), revision, privateMode);
+        if (turnedOn == null || !turnedOn.hasOutput()
+                || turnedOn.getOutput().getErrorCode()
+                        != ProtoCommands.Output.ErrorCode.SESSION_SUCCESS) {
+            sessionId = 0;
+            return false;
+        }
         return transport.isAvailable();
     }
 

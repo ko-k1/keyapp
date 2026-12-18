@@ -17,6 +17,15 @@ final class MozcEngine implements ImeTransport {
     static final String REVISION = MozcAssetInstaller.REVISION;
     private static final Object JNI_LOCK = new Object();
 
+    /**
+     * Native Mozc is process-wide: the IME service and the settings screen
+     * (clear learning) share one process, and re-running onPostLoad would
+     * rebuild the session handler under the keyboard's live sessions.
+     * Guarded by JNI_LOCK.
+     */
+    private static boolean nativeReady;
+    private static String nativeVersion = "";
+
     private final Context context;
     private boolean attempted;
     private boolean available;
@@ -33,13 +42,19 @@ final class MozcEngine implements ImeTransport {
         try {
             MozcAssetInstaller.InstalledAssets assets = MozcAssetInstaller.install(context);
             synchronized (JNI_LOCK) {
-                MozcJNI.load();
-                if (!MozcJNI.onPostLoad(assets.profile.getAbsolutePath(), assets.data.getAbsolutePath())) {
-                    throw new IOException("Mozc native initialization failed");
+                if (!nativeReady) {
+                    MozcJNI.load();
+                    if (!MozcJNI.onPostLoad(assets.profile.getAbsolutePath(),
+                            assets.data.getAbsolutePath())) {
+                        throw new IOException("Mozc native initialization failed");
+                    }
+                    nativeVersion = MozcJNI.getDataVersion();
+                    nativeReady = true;
                 }
-                dataVersion = MozcJNI.getDataVersion();
+                dataVersion = nativeVersion;
             }
-            if (dataVersion.isEmpty() || !dataVersion.equals(assets.expectedVersion)) {
+            if (dataVersion == null || dataVersion.isEmpty()
+                    || !dataVersion.equals(assets.expectedVersion)) {
                 throw new IOException("Mozc data version mismatch: " + dataVersion);
             }
             available = true;

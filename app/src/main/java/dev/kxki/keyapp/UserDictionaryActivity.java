@@ -99,6 +99,10 @@ public final class UserDictionaryActivity extends Activity {
             Toast.makeText(this, R.string.invalid_entry, Toast.LENGTH_SHORT).show();
             return;
         }
+        if (UserDictionaryRepository.contains(preferences, reading, word)) {
+            Toast.makeText(this, R.string.word_exists, Toast.LENGTH_SHORT).show();
+            return;
+        }
         List<UserDictionaryEntry> current = UserDictionaryRepository.loadAll(preferences);
         if (current.size() >= UserDictionaryRepository.MAX_ENTRIES) {
             Toast.makeText(this, R.string.dictionary_full, Toast.LENGTH_SHORT).show();

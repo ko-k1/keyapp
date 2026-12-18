@@ -1,0 +1,119 @@
+package dev.kxki.keyapp.ime;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import android.view.inputmethod.InputConnection;
+
+import org.junit.Test;
+
+import dev.kxki.keyapp.keyboard.DeleteRange;
+
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+
+/**
+ * KAI-06 (unit layer): {@link InputConnectionOps} must place the in-preedit
+ * cursor with code-point precision and delete editor ranges without crashing
+ * on hostile connections. Real-InputConnection coverage still requires an
+ * emulator/device run (see androidTest).
+ */
+public final class InputConnectionOpsTest {
+
+    @Test public void setComposingTextRestoresMidPreeditCursor() {
+        FakeConnection fake = new FakeConnection("そxて");
+        InputConnection connection = fake.proxy();
+        // Text "あいう", cursor 1 -> caret between あ and いう.
+        InputConnectionOps.setComposingText(connection, "あいう", 1);
+        assertEquals("あいう", fake.composingText);
+        assertTrue(fake.began && fake.ended);
+        // 2 code units trailing ("いう" = 2 chars) -> selection moved back by 2 UTF-16 units.
+        assertTrue(fake.selectionSet);
+    }
+
+    @Test public void setComposingTextAtEndLeavesDefaultCaret() {
+        FakeConnection fake = new FakeConnection("");
+        InputConnection connection = fake.proxy();
+        InputConnectionOps.setComposingText(connection, "か", 1);
+        assertEquals("か", fake.composingText);
+        assertTrue(!fake.selectionSet);
+    }
+
+    @Test public void deleteRangeDeletesWholeBuffer() {
+        FakeConnection fake = new FakeConnection("hello");
+        fake.after = "world";
+        InputConnectionOps.deleteRange(fake.proxy(), DeleteRange.ALL);
+        assertEquals(5, fake.deletedBefore);
+        assertEquals(5, fake.deletedAfter);
+        assertTrue(fake.began && fake.ended);
+    }
+
+    @Test public void deleteRangeAlsoRemovesSelection() {
+        FakeConnection fake = new FakeConnection("hello");
+        fake.selected = "big";
+        fake.after = "world";
+        InputConnectionOps.deleteRange(fake.proxy(), DeleteRange.TO_START);
+        assertEquals("", fake.committed);
+        assertEquals(5, fake.deletedBefore);
+        assertEquals(0, fake.deletedAfter);
+    }
+
+    private static final class FakeConnection {
+        final String before;
+        String after = "";
+        String selected;
+        String committed;
+        String composingText = "";
+        boolean began;
+        boolean ended;
+        boolean selectionSet;
+        int deletedBefore = -1;
+        int deletedAfter = -1;
+
+        FakeConnection(String before) { this.before = before; }
+
+        InputConnection proxy() {
+            return (InputConnection) Proxy.newProxyInstance(
+                    getClass().getClassLoader(),
+                    new Class<?>[] { InputConnection.class },
+                    new InvocationHandler() {
+                        @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                            switch (method.getName()) {
+                                case "beginBatchEdit":
+                                    began = true;
+                                    return true;
+                                case "endBatchEdit":
+                                    ended = true;
+                                    return true;
+                                case "setComposingText":
+                                    composingText = String.valueOf(args[0]);
+                                    return true;
+                                case "getTextBeforeCursor":
+                                    return before;
+                                case "getTextAfterCursor":
+                                    return after;
+                                case "getSelectedText":
+                                    return selected;
+                                case "commitText":
+                                    committed = String.valueOf(args[0]);
+                                    selected = null;
+                                    return true;
+                                case "setSelection":
+                                    selectionSet = true;
+                                    return true;
+                                case "deleteSurroundingText":
+                                    deletedBefore = (Integer) args[0];
+                                    deletedAfter = (Integer) args[1];
+                                    return true;
+                                default:
+                                    Class<?> type = method.getReturnType();
+                                    if (type == boolean.class) return false;
+                                    if (type == int.class) return 0;
+                                    return null;
+                            }
+                        }
+                    });
+        }
+    }
+}

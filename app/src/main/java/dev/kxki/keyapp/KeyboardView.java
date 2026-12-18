@@ -8,8 +8,9 @@ import android.graphics.RectF;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.TextPaint;
+import android.text.TextUtils;
 import android.util.SparseArray;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -19,14 +20,28 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
+import dev.kxki.keyapp.english.EnglishTextRules;
+import dev.kxki.keyapp.ime.ImeCandidate;
 import dev.kxki.keyapp.kana.FlickMap;
+import dev.kxki.keyapp.keyboard.CandidateBar;
 import dev.kxki.keyapp.keyboard.CursorPhysics;
 import dev.kxki.keyapp.keyboard.DeleteRange;
+import dev.kxki.keyapp.keyboard.Haptics;
+import dev.kxki.keyapp.keyboard.KeyFadeTracker;
 import dev.kxki.keyapp.keyboard.KeyLayout;
 import dev.kxki.keyapp.keyboard.KeyboardGeometry;
-import dev.kxki.keyapp.english.EnglishTextRules;
+import dev.kxki.keyapp.keyboard.KeyboardMode;
+import dev.kxki.keyapp.keyboard.KeyboardSettings;
+import dev.kxki.keyapp.keyboard.KeyboardTheme;
+import dev.kxki.keyapp.keyboard.ResizeGeometry;
+import dev.kxki.keyapp.keyboard.SplitMode;
+import dev.kxki.keyapp.layout.ClipboardLayout;
 
-/** Draws keys and candidates only.  The service owns every composition decision. */
+/**
+ * Draws the keyboard and turns touches into {@link OnKeyboardAction} calls.
+ * The service owns every composition decision; this view owns only panel
+ * state ({@link KeyboardMode}), gestures and rendering.
+ */
 public final class KeyboardView extends View {
     public interface OnKeyboardAction {
         void onKana(String kana);
@@ -37,141 +52,109 @@ public final class KeyboardView extends View {
         void onCursorMove(int horizontal, int vertical);
         void onEnter();
         void onRawText(String text);
-        void onJapaneseChanged(boolean enabled);
+        /** Panel changed by a key (language, symbols, numbers, clipboard). */
+        void onModeChanged(KeyboardMode mode);
         void onCandidate(int candidateId);
         void onPrivateModeToggle();
         void onClipboardClear();
         void onAddWordRequested();
     }
 
-    public static final class Candidate {
-        public final int id;
-        public final String value;
-        public final String label;
-        public final boolean focused;
-
-        public Candidate(int id, String value, String label, boolean focused) {
-            this.id = id;
-            this.value = value;
-            this.label = label;
-            this.focused = focused;
-        }
-    }
-
-    private static final float NORMAL_HEIGHT_DP = 300f;
-    private static final int MIN_HEIGHT_DP = KeyboardGeometry.MIN_HEIGHT_DP;
-    private static final int MAX_HEIGHT_DP = KeyboardGeometry.MAX_HEIGHT_DP;
-    private static final int MIN_WIDTH_DP = KeyboardGeometry.MIN_WIDTH_DP;
-    private static final float CANDIDATE_BAR_DP = 40f;
-    private static final float EXPANDED_CANDIDATES_DP = 116f;
-    private static final float CURSOR_STEP_DP = 12f;
-    private static final float CURSOR_ACCELERATION_DP_PER_SECOND = 1200f;
+    private static final int NORMAL_HEIGHT_DP = 300;
     private static final float FLICK_THRESHOLD_DP = FlickMap.FLICK_THRESHOLD_DP;
-    private static final float FLICK_TILE_DP = 48f;
-    public static final int DEFAULT_KEY_GAP_DP = 3;
-    public static final int DEFAULT_KEY_RADIUS_DP = 4;
-    public static final int MAX_KEY_GAP_DP = 12;
-    public static final int MAX_KEY_RADIUS_DP = 24;
-    private static final int HIGHLIGHT_COLOR =
-            dev.kxki.keyapp.keyboard.KeyboardTheme.HIGHLIGHT;
+    /**
+     * Backspace flicks delete whole ranges (even the entire field), so they
+     * need a deliberate swipe: a small drift while tapping must stay a single
+     * backspace.
+     */
+    static final float DELETE_FLICK_THRESHOLD_DP = 32f;
+    private static final float CLIPBOARD_SCROLL_STEP_DP = 32f;
+    private static final float LIST_SCROLL_STEP_DP = 28f;
     private static final long KEY_FADE_DURATION_MS = 160;
-    private static final int MAX_FADES = 10;
+    private static final long DELETE_REPEAT_START_MS = 400;
+    private static final long DELETE_REPEAT_INTERVAL_MS = 50;
+    private static final float RESIZE_SLOP_DP = 28f;
 
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final List<KeyLayout.Key> keys = new ArrayList<>();
-    private final List<CandidateHit> candidateHits = new ArrayList<>();
-    private final Handler repeatHandler = new Handler(Looper.getMainLooper());
+    private static final int KIND_KEY = 0;
+    private static final int KIND_BAR = 1;
+
+    private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private final SparseArray<PointerState> pointers = new SparseArray<>();
-    private final List<Fade> fades = new ArrayList<>();
-    private long keyFadeDurationMs = KEY_FADE_DURATION_MS;
+    private final CandidateBar bar;
+    private final Haptics haptics;
+    private final String unavailableNotice;
+    private KeyFadeTracker fades = new KeyFadeTracker(KEY_FADE_DURATION_MS);
     private boolean keyFadeEnabled = true;
-    private final Runnable fadeTick = () -> {
-        int removed = pruneFades();
-        if (!fades.isEmpty() || removed > 0) invalidate();
-    };
-    private OnKeyboardAction action;
-    private boolean japanese;
-    private boolean clipboard;
-    private int clipboardScroll;
-    private boolean shifted;
-    private boolean shiftLocked;
-    private boolean symbols;
-    private boolean numberMode;
-    private boolean candidatesExpanded;
-    private boolean engineAvailable;
-    private boolean privateMode;
     private boolean flickPreviewEnabled = true;
-    private boolean hapticEnabled = true;
-    private int candidateScroll;
-    private float candidateStripScroll;
-    private float candidateStripMaxScroll;
-    private boolean revealFocusedCandidate;
-    private int candidatePointerId = MotionEvent.INVALID_POINTER_ID;
-    private int cursorPointerId = MotionEvent.INVALID_POINTER_ID;
-    private List<Candidate> candidates = Collections.emptyList();
+
+    private OnKeyboardAction action;
+    private KeyboardMode mode = KeyboardMode.initial();
+    private String enterLabel = "";
     private List<String> clipboardHistory = Collections.emptyList();
-    private int keyboardHeightDp = (int) NORMAL_HEIGHT_DP;
+    private int clipboardScroll;
+    private long lastShiftTapMs = Long.MIN_VALUE / 2;
+
+    private List<KeyLayout.Key> keys = Collections.emptyList();
+    private boolean keysDirty = true;
+    private int cursorPointerId = MotionEvent.INVALID_POINTER_ID;
+    private int barPointerId = MotionEvent.INVALID_POINTER_ID;
+
+    private int keyboardHeightDp = NORMAL_HEIGHT_DP;
     private int keyboardWidthDp = Integer.MAX_VALUE;
     private int keyboardLeftDp;
     private int bottomGapDp;
     private int availableHeightDp = Integer.MAX_VALUE;
     private int availableWidthDp = Integer.MAX_VALUE;
-    private int measuredBottomGapDp;
-    private int keyGapDp = DEFAULT_KEY_GAP_DP;
-    private int keyRadiusDp = DEFAULT_KEY_RADIUS_DP;
+    private int keyGapDp = KeyboardSettings.DEFAULT_KEY_GAP_DP;
+    private int keyRadiusDp = KeyboardSettings.DEFAULT_KEY_RADIUS_DP;
+    private SplitMode splitMode = SplitMode.OFF;
+    private int splitGapPercent = SplitMode.DEFAULT_GAP_PERCENT;
+
     private boolean resizeMode;
     private int resizePointerId = MotionEvent.INVALID_POINTER_ID;
     private int resizeEdges;
     private float resizeDownRawX;
     private float resizeDownRawY;
-    private int resizeStartWidthDp;
-    private int resizeStartHeightDp;
-    private int resizeStartLeftDp;
-    private int resizeStartGapDp;
+    private ResizeGeometry.Frame resizeStart;
 
-    private static final int RESIZE_LEFT = 1;
-    private static final int RESIZE_TOP = 2;
-    private static final int RESIZE_RIGHT = 4;
-    private static final int RESIZE_BOTTOM = 8;
-    private static final int RESIZE_MOVE = 16;
+    private final Runnable fadeTick = this::postInvalidateOnAnimation;
 
     private static final class PointerState {
+        final int id;
+        final int kind;
         final KeyLayout.Key key;
         final float downX;
         final float downY;
-        final boolean candidate;
-        final boolean candidateStrip;
-        float candidateX;
-        float candidateY;
-        boolean candidateDrag;
-        boolean shiftLongPressed;
-        boolean keyLongPressed;
+        float x;
+        float y;
+        float lastX;
+        float lastY;
+        boolean dragging;
+        /** A long-press action already fired; release must not also tap. */
+        boolean consumed;
         boolean cursorMode;
-        boolean clipboardDrag;
         float cursorX;
         float cursorY;
         float cursorEventX;
         long cursorEventTime;
         float clipboardY;
         String clipboardText;
-        Runnable repeat;
-        Runnable shiftLongPress;
-        Runnable keyLongPress;
-        Runnable spaceLongPress;
-        Runnable flickLongPress;
+        Runnable pending;
         String[] flicks;
         boolean flickPreview;
         boolean flickGuide;
 
-        PointerState(KeyLayout.Key key, float x, float y, long eventTime, boolean candidate,
-                boolean candidateStrip) {
+        PointerState(int id, int kind, KeyLayout.Key key, float x, float y, long eventTime) {
+            this.id = id;
+            this.kind = kind;
             this.key = key;
             this.downX = x;
             this.downY = y;
-            this.candidate = candidate;
-            this.candidateStrip = candidateStrip;
-            this.candidateX = x;
-            this.candidateY = y;
+            this.x = x;
+            this.y = y;
+            this.lastX = x;
+            this.lastY = y;
             this.cursorX = x;
             this.cursorY = y;
             this.cursorEventX = x;
@@ -180,65 +163,56 @@ public final class KeyboardView extends View {
         }
     }
 
-    private static final class CandidateHit {
-        final RectF rect;
-        final Candidate candidate;
-
-        CandidateHit(RectF rect, Candidate candidate) {
-            this.rect = rect;
-            this.candidate = candidate;
-        }
-    }
-
-    private static final class Fade {
-        final RectF rect;
-        final float radiusPx;
-        final long startMs;
-
-        Fade(RectF rect, float radiusPx, long startMs) {
-            this.rect = rect;
-            this.radiusPx = radiusPx;
-            this.startMs = startMs;
-        }
-    }
-
     public KeyboardView(Context context) {
         super(context);
         setBackgroundColor(Color.TRANSPARENT);
         setMinimumHeight(dp(NORMAL_HEIGHT_DP));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        setContentDescription(string(context, R.string.keyboard_content_description,
+                "KeyApp keyboard"));
+        unavailableNotice = string(context, R.string.kana_only_notice,
+                "Kana only · Mozc unavailable");
+        bar = new CandidateBar(context.getResources().getDisplayMetrics().density);
+        haptics = new Haptics(this);
+    }
+
+    private static String string(Context context, int id, String fallback) {
         try {
-            setContentDescription(context.getString(R.string.keyboard_content_description));
+            return context.getString(id);
         } catch (android.content.res.Resources.NotFoundException ignored) {
-            setContentDescription("KeyApp keyboard");
+            return fallback;
         }
     }
 
-    /** Immutable snapshot of the current panel/shift state for new architecture code. */
-    public dev.kxki.keyapp.keyboard.KeyboardMode mode() {
-        return new dev.kxki.keyapp.keyboard.KeyboardMode(
-                japanese, symbols, numberMode, clipboard, shifted, shiftLocked);
+    // ---------------------------------------------------------------- state API
+
+    public void setAction(OnKeyboardAction action) {
+        this.action = action;
     }
 
-    /** Applies a {@link dev.kxki.keyapp.keyboard.KeyboardMode} to the legacy booleans. */
-    public void applyMode(dev.kxki.keyapp.keyboard.KeyboardMode mode) {
-        if (mode == null) return;
-        japanese = mode.japanese;
-        symbols = mode.symbols;
-        numberMode = mode.numberMode;
-        clipboard = mode.clipboard;
-        shifted = mode.shifted;
-        shiftLocked = mode.shiftLocked;
-        invalidate();
-    }
-
-    public void setHapticEnabled(boolean enabled) {
-        hapticEnabled = enabled;
+    public KeyboardMode mode() {
+        return mode;
     }
 
     /** Raw English panel: auto-caps and letter long-press apply here only. */
     public boolean isEnglishPanel() {
-        return !japanese && !symbols && !numberMode && !clipboard;
+        return mode.isEnglishPanel();
+    }
+
+    /** New editor: show {@code initial} and drop every transient state. */
+    public void resetForInput(KeyboardMode initial) {
+        cancelPointers();
+        clearFades();
+        mode = initial == null ? KeyboardMode.initial() : initial;
+        clipboardScroll = 0;
+        lastShiftTapMs = Long.MIN_VALUE / 2;
+        bar.reset();
+        bar.setJapanese(mode.japanese);
+        invalidateKeys();
+    }
+
+    public void resetForInput() {
+        resetForInput(KeyboardMode.initial());
     }
 
     /**
@@ -246,44 +220,55 @@ public final class KeyboardView extends View {
      * and never touches Japanese/symbol panels.
      */
     public void setShiftForAutoCaps(boolean caps) {
-        if (shiftLocked || !isEnglishPanel()) return;
-        if (shifted != caps) {
-            shifted = caps;
-            invalidate();
-        }
+        if (mode.shiftLocked || !mode.isEnglishPanel() || mode.shifted == caps) return;
+        mode = mode.withShift(caps, false);
+        invalidateKeys();
     }
 
-    /** Whether the "+" register affordance is visible in the candidate bar. */
-    public boolean showAddWord() {
-        return japanese && !symbols && !numberMode && !clipboard
-                && engineAvailable && !privateMode && !candidates.isEmpty();
+    /** Enter key label for the current editor action; empty = default glyph. */
+    public void setEnterLabel(String label) {
+        String next = label == null ? "" : label;
+        if (next.equals(enterLabel)) return;
+        enterLabel = next;
+        invalidateKeys();
     }
 
-    public void setAction(OnKeyboardAction action) {
-        this.action = action;
+    public void setSettings(KeyboardSettings settings) {
+        KeyboardSettings value = settings == null ? KeyboardSettings.defaults() : settings;
+        setKeyStyle(value.keyGapDp, value.keyRadiusDp);
+        setFlickPreviewEnabled(value.flickPreview);
+        setKeyFadeEnabled(value.keyFade);
+        setHapticEnabled(value.haptics);
+        setSplit(value.splitMode, value.splitGapPercent);
     }
 
-    void setKeyboardFrame(int widthDp, int heightDp, int leftDp, int gapDp) {
-        keyboardWidthDp = Math.max(1, widthDp);
-        keyboardHeightDp = clamp(heightDp, MIN_HEIGHT_DP, MAX_HEIGHT_DP);
-        keyboardLeftDp = Math.max(0, leftDp);
-        bottomGapDp = Math.max(0, gapDp);
-        constrainFrame();
-        clearFades();
-        requestLayout();
-        invalidate();
+    public void setHapticEnabled(boolean enabled) {
+        haptics.setEnabled(enabled);
     }
-
-    int getKeyboardWidthDp() { return keyboardWidthDp; }
-    int getKeyboardHeightDp() { return keyboardHeightDp; }
-    int getKeyboardLeftDp() { return keyboardLeftDp; }
-    int getKeyboardBottomGapDp() { return bottomGapDp; }
 
     public void setKeyStyle(int gapDp, int radiusDp) {
-        keyGapDp = clamp(gapDp, 0, MAX_KEY_GAP_DP);
-        keyRadiusDp = clamp(radiusDp, 0, MAX_KEY_RADIUS_DP);
+        keyGapDp = KeyboardGeometry.clamp(gapDp, 0, KeyboardSettings.MAX_KEY_GAP_DP);
+        keyRadiusDp = KeyboardGeometry.clamp(radiusDp, 0, KeyboardSettings.MAX_KEY_RADIUS_DP);
         clearFades();
-        invalidate();
+        invalidateKeys();
+    }
+
+    public void setSplit(SplitMode splitMode, int gapPercent) {
+        this.splitMode = splitMode == null ? SplitMode.OFF : splitMode;
+        this.splitGapPercent = SplitMode.clampGapPercent(gapPercent);
+        clearFades();
+        invalidateKeys();
+    }
+
+    /** Whether the current frame renders as two halves. */
+    public boolean isSplitActive() {
+        return splitMode.isActive(drawnWidthDp());
+    }
+
+    /** Width actually drawn: the configured frame clipped to the view. */
+    private int drawnWidthDp() {
+        float right = getWidth() > 0 ? Math.min(keyboardRight(), getWidth()) : keyboardRight();
+        return Math.max(0, pxToDp(right - keyboardLeft()));
     }
 
     public void setFlickPreviewEnabled(boolean enabled) {
@@ -291,7 +276,7 @@ public final class KeyboardView extends View {
         if (!enabled) {
             for (int i = 0; i < pointers.size(); i++) {
                 PointerState state = pointers.valueAt(i);
-                if (state.flickLongPress != null) repeatHandler.removeCallbacks(state.flickLongPress);
+                if (state.flicks != null) cancelPending(state);
                 state.flickPreview = false;
                 state.flickGuide = false;
             }
@@ -305,9 +290,25 @@ public final class KeyboardView extends View {
     }
 
     public void setKeyFadeDurationMs(long durationMs) {
-        keyFadeDurationMs = Math.max(0, durationMs);
-        if (keyFadeDurationMs <= 0) clearFades();
+        fades = new KeyFadeTracker(Math.max(0, durationMs));
+        invalidate();
     }
+
+    void setKeyboardFrame(int widthDp, int heightDp, int leftDp, int gapDp) {
+        keyboardWidthDp = Math.max(1, widthDp);
+        keyboardHeightDp = KeyboardGeometry.constrainHeight(heightDp);
+        keyboardLeftDp = Math.max(0, leftDp);
+        bottomGapDp = Math.max(0, gapDp);
+        constrainFrame();
+        clearFades();
+        invalidateKeys();
+        requestLayout();
+    }
+
+    int getKeyboardWidthDp() { return keyboardWidthDp; }
+    int getKeyboardHeightDp() { return keyboardHeightDp; }
+    int getKeyboardLeftDp() { return keyboardLeftDp; }
+    int getKeyboardBottomGapDp() { return bottomGapDp; }
 
     void setResizeMode(boolean enabled) {
         resizeMode = enabled;
@@ -317,64 +318,33 @@ public final class KeyboardView extends View {
         invalidate();
     }
 
-    @Override protected void onDetachedFromWindow() {
-        super.onDetachedFromWindow();
-        clearFades();
-    }
-
-    public void resetForInput() {
-        cancelPointers();
-        clearFades();
-        japanese = false;
-        clipboard = false;
-        clipboardScroll = 0;
-        shifted = false;
-        shiftLocked = false;
-        symbols = false;
-        numberMode = false;
-        candidatesExpanded = false;
-        candidateScroll = 0;
-        candidateStripScroll = 0;
-        candidateStripMaxScroll = 0;
-        candidates = Collections.emptyList();
-        requestLayout();
-        invalidate();
-    }
-
     public void setClipboardHistory(List<String> history) {
         List<String> next = history == null ? Collections.emptyList() : new ArrayList<>(history);
         List<String> previous = clipboardHistory;
         clipboardHistory = next;
-        // New head means a fresh clip arrived: jump to top so it is visible.
+        // A new head means a fresh clip arrived: jump to top so it is visible.
         // Otherwise preserve the user's scroll position instead of jumping.
         if (next.isEmpty() || ClipboardLogic.headChanged(previous, next)) {
             clipboardScroll = 0;
         } else {
-            clipboardScroll = ClipboardLogic.clampScroll(clipboardScroll, clipboardHistory.size());
+            clipboardScroll = ClipboardLogic.clampScroll(clipboardScroll, next.size());
         }
+        if (mode.clipboard) invalidateKeys();
+    }
+
+    /** Pushes the engine snapshot: candidates, Mozc availability and private mode. */
+    public void setImeState(List<ImeCandidate> candidates, boolean available, boolean isPrivate) {
+        bar.setState(candidates, available, isPrivate);
         invalidate();
     }
 
-    public void setMozcState(List<Candidate> nextCandidates, boolean available, boolean isPrivate) {
-        List<Candidate> next = nextCandidates == null
-                ? Collections.emptyList() : new ArrayList<>(nextCandidates);
-        boolean contentChanged = !sameCandidateContent(candidates, next);
-        int previousFocused = focusedCandidateId(candidates);
-        candidates = next;
-        engineAvailable = available;
-        privateMode = isPrivate;
-        if (contentChanged) {
-            candidateScroll = 0;
-            candidateStripScroll = 0;
-        }
-        revealFocusedCandidate = contentChanged || previousFocused != focusedCandidateId(candidates);
-        candidateScroll = Math.min(candidateScroll, Math.max(0, candidates.size() - 1));
-        if (candidates.isEmpty() && candidatesExpanded) {
-            candidatesExpanded = false;
-            requestLayout();
-        }
-        invalidate();
+    @Override protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        cancelPointers();
+        clearFades();
     }
+
+    // ------------------------------------------------------------- measurement
 
     @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         availableWidthDp = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED
@@ -384,475 +354,15 @@ public final class KeyboardView extends View {
                 ? Integer.MAX_VALUE
                 : pxToDp(MeasureSpec.getSize(heightMeasureSpec));
         constrainFrame();
-        measuredBottomGapDp = bottomGapDp;
+        int measuredGapDp = bottomGapDp;
         if (availableHeightDp != Integer.MAX_VALUE) {
-            measuredBottomGapDp = Math.min(measuredBottomGapDp,
+            measuredGapDp = Math.min(measuredGapDp,
                     Math.max(0, availableHeightDp - pxToDp(keyboardBoundary())));
         }
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec),
-                keyboardBoundary() + dp(measuredBottomGapDp));
-    }
-
-    @Override protected void onDraw(Canvas canvas) {
-        super.onDraw(canvas);
-        buildKeys();
-        paint.setColor(dev.kxki.keyapp.keyboard.KeyboardTheme.SCRIM);
-        canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
-        // Layer order matters: backgrounds, then release-fade overlays, then
-        // labels on top. This mirrors the pressed state (text over highlight);
-        // drawing fades over text buries the char for the first fade frames.
-        layoutCandidateArea();
-        drawCandidateBackgrounds(canvas);
-        drawKeyBackgrounds(canvas);
-        drawFades(canvas);
-        drawCandidateLabels(canvas);
-        drawKeyLabels(canvas);
-        drawFlickPreviews(canvas);
-        if (resizeMode) drawResizeHandles(canvas);
-        if (!fades.isEmpty()) postOnAnimation(fadeTick);
-    }
-
-    private void drawKeyBackgrounds(Canvas canvas) {
-        for (int i = 0; i < keys.size(); i++) {
-            KeyLayout.Key key = keys.get(i);
-            boolean shift = "#shift".equals(key.value);
-            boolean highlighted = isPressed(key) || (shift && shiftLocked);
-            RectF rect = key.rect();
-            paint.setColor(highlighted ? HIGHLIGHT_COLOR
-                    : dev.kxki.keyapp.keyboard.KeyboardTheme.KEY_BACKGROUND);
-            canvas.drawRoundRect(rect, dp(keyRadiusDp), dp(keyRadiusDp), paint);
-        }
-    }
-
-    private void drawKeyLabels(Canvas canvas) {
-        for (int i = 0; i < keys.size(); i++) {
-            KeyLayout.Key key = keys.get(i);
-            boolean shift = "#shift".equals(key.value);
-            boolean highlighted = isPressed(key) || (shift && shiftLocked);
-            RectF rect = key.rect();
-            // While the release fade animates, the background still looks
-            // highlighted, so ease the label from white to gray with the same
-            // progress instead of snapping it (visible char flash).
-            float fadeProgress = highlighted ? 1f : fadeProgressFor(rect);
-            paint.setColor(fadeProgress >= 1f ? (highlighted ? Color.WHITE : Color.rgb(220, 220, 230))
-                    : blendColors(Color.WHITE, Color.rgb(220, 220, 230), fadeProgress));
-            paint.setTextAlign(Paint.Align.CENTER);
-            String label = cursorPointerId == MotionEvent.INVALID_POINTER_ID ? key.label : "";
-            paint.setTextSize(dp(label.length() > 2 ? 14 : 18));
-            canvas.drawText(label, rect.centerX(), centeredY(rect.centerY()), paint);
-        }
-    }
-
-    private void startFade(RectF source, float radiusPx) {
-        if (!keyFadeEnabled || keyFadeDurationMs <= 0 || source == null) return;
-        if (fades.size() >= MAX_FADES) fades.remove(0);
-        fades.add(new Fade(new RectF(source), radiusPx, SystemClock.uptimeMillis()));
-        repeatHandler.removeCallbacks(fadeTick);
-        repeatHandler.postDelayed(fadeTick, 16);
-    }
-
-    private void drawFades(Canvas canvas) {
-        if (fades.isEmpty()) return;
-        long now = SystemClock.uptimeMillis();
-        for (Fade fade : fades) {
-            float progress = keyFadeDurationMs <= 0
-                    ? 1f : (float) (now - fade.startMs) / keyFadeDurationMs;
-            if (progress < 0) progress = 0;
-            if (progress >= 1) continue;
-            int alpha = Math.round(Color.alpha(HIGHLIGHT_COLOR) * (1f - progress));
-            paint.setColor(Color.argb(alpha, Color.red(HIGHLIGHT_COLOR),
-                    Color.green(HIGHLIGHT_COLOR), Color.blue(HIGHLIGHT_COLOR)));
-            canvas.drawRoundRect(fade.rect, fade.radiusPx, fade.radiusPx, paint);
-        }
-    }
-
-    /** Fade progress 0..1 for the key at this rect, or 1 when not fading. */
-    private float fadeProgressFor(RectF rect) {
-        if (fades.isEmpty() || keyFadeDurationMs <= 0) return 1f;
-        long now = SystemClock.uptimeMillis();
-        // Newest first: rapid re-taps on one key stack fades, and the label
-        // must track the freshest overlay, not the oldest.
-        for (int i = fades.size() - 1; i >= 0; i--) {
-            Fade fade = fades.get(i);
-            if (fade.rect.left == rect.left && fade.rect.top == rect.top
-                    && fade.rect.right == rect.right && fade.rect.bottom == rect.bottom) {
-                float progress = (float) (now - fade.startMs) / keyFadeDurationMs;
-                return Math.min(1f, Math.max(0f, progress));
-            }
-        }
-        return 1f;
-    }
-
-    private static int blendColors(int from, int to, float t) {
-        return dev.kxki.keyapp.keyboard.KeyboardTheme.blend(from, to, t);
-    }
-
-    private int pruneFades() {
-        if (fades.isEmpty()) return 0;
-        long now = SystemClock.uptimeMillis();
-        int removed = 0;
-        for (int i = fades.size() - 1; i >= 0; i--) {
-            if (now - fades.get(i).startMs >= keyFadeDurationMs) {
-                fades.remove(i);
-                removed++;
-            }
-        }
-        return removed;
-    }
-
-    private void clearFades() {
-        if (fades.isEmpty()) return;
-        fades.clear();
-        repeatHandler.removeCallbacks(fadeTick);
-        removeCallbacks(fadeTick);
-        invalidate();
-    }
-
-    private void drawFlickPreviews(Canvas canvas) {
-        float tile = dp(FLICK_TILE_DP);
-        int[] xs = {0, -1, 0, 1, 0};
-        int[] ys = {0, 0, -1, 0, 1};
-        for (int pointer = 0; pointer < pointers.size(); pointer++) {
-            PointerState state = pointers.valueAt(pointer);
-            if (!state.flickPreview || state.flicks == null) continue;
-            float x = clamp(state.key.rect().centerX(), keyboardLeft() + tile * 1.5f,
-                    keyboardRight() - tile * 1.5f);
-            float y = clamp(state.key.rect().centerY(), tile * 1.5f,
-                    keyboardBoundary() - tile * 1.5f);
-            int selected = flickIndex(state.cursorX - state.downX, state.cursorY - state.downY);
-            for (int i = 1; i < state.flicks.length; i++) {
-                if (!state.flickGuide && i != selected) continue;
-                RectF rect = new RectF(x + xs[i] * tile - tile / 2,
-                        y + ys[i] * tile - tile / 2,
-                        x + xs[i] * tile + tile / 2,
-                        y + ys[i] * tile + tile / 2);
-                paint.setColor(i == selected ? HIGHLIGHT_COLOR : Color.argb(190, 50, 50, 65));
-                canvas.drawRoundRect(rect, dp(keyRadiusDp), dp(keyRadiusDp), paint);
-                paint.setColor(i == selected ? Color.WHITE : Color.rgb(220, 220, 230));
-                paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(dp(i == selected ? 24 : 18));
-                canvas.drawText(state.flicks[i], rect.centerX(), centeredY(rect.centerY()), paint);
-            }
-        }
-    }
-
-    private void drawResizeHandles(Canvas canvas) {
-        float left = keyboardLeft();
-        float right = keyboardRight();
-        float bottom = keyboardBoundary();
-        float inset = dp(3);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(2));
-        paint.setColor(Color.argb(235, 230, 230, 240));
-        canvas.drawRect(left + inset, inset, right - inset, bottom - inset, paint);
-        paint.setStyle(Paint.Style.FILL);
-        float radius = dp(6);
-        float[] xs = {left + radius, (left + right) / 2f, right - radius};
-        float[] ys = {radius, bottom / 2f, bottom - radius};
-        for (float x : xs) {
-            canvas.drawCircle(x, ys[0], radius, paint);
-            canvas.drawCircle(x, ys[2], radius, paint);
-        }
-        canvas.drawCircle(xs[0], ys[1], radius, paint);
-        canvas.drawCircle(xs[2], ys[1], radius, paint);
-    }
-
-    /** Settles strip scroll and populates hits. No drawing; runs once per frame. */
-    private void layoutCandidateArea() {
-        candidateHits.clear();
-        if (!japanese || candidates.isEmpty()) return;
-        if (!engineAvailable) return;
-
-        float bar = dp(CANDIDATE_BAR_DP);
-        float left = keyboardLeft() + dp(34);
-        float right = candidateStripRight();
-        float availableWidth = right - left;
-        float contentWidth = 0;
-        float focusedLeft = -1;
-        float focusedRight = -1;
-        paint.setTextSize(dp(14));
-        for (Candidate candidate : candidates) {
-            float width = candidateWidth(candidate);
-            if (candidate.focused) {
-                focusedLeft = contentWidth;
-                focusedRight = contentWidth + width - dp(4);
-            }
-            contentWidth += width;
-        }
-        contentWidth = Math.max(0, contentWidth - dp(4));
-        candidateStripMaxScroll = Math.max(0, contentWidth - availableWidth);
-        if (revealFocusedCandidate && focusedLeft >= 0) {
-            if (focusedLeft < candidateStripScroll) candidateStripScroll = focusedLeft;
-            else if (focusedRight > candidateStripScroll + availableWidth) {
-                candidateStripScroll = focusedRight - availableWidth;
-            }
-        }
-        revealFocusedCandidate = false;
-        candidateStripScroll = clamp(candidateStripScroll, 0, candidateStripMaxScroll);
-
-        float x = left - candidateStripScroll;
-        for (Candidate candidate : candidates) {
-            float width = candidateWidth(candidate);
-            RectF rect = new RectF(x, dp(4), x + width - dp(4), bar - dp(4));
-            if (rect.right > left && rect.left < right) candidateHits.add(new CandidateHit(rect, candidate));
-            x += width;
-        }
-
-        if (!candidatesExpanded) return;
-        float rowHeight = dp(36);
-        float top = bar;
-        float bottom = candidateAreaHeight();
-        int visibleRows = Math.max(1, (int) ((bottom - top) / rowHeight));
-        for (int row = 0; row < visibleRows; row++) {
-            int index = candidateScroll + row;
-            if (index >= candidates.size()) break;
-            Candidate candidate = candidates.get(index);
-            RectF rect = new RectF(keyboardLeft() + dp(8), top + row * rowHeight + dp(2),
-                    keyboardRight() - dp(8), top + (row + 1) * rowHeight - dp(2));
-            candidateHits.add(new CandidateHit(rect, candidate));
-        }
-    }
-
-    private void drawCandidateBackgrounds(Canvas canvas) {
-        if (!japanese || candidates.isEmpty() || !engineAvailable) return;
-        float bar = dp(CANDIDATE_BAR_DP);
-        float left = keyboardLeft() + dp(34);
-        float right = candidateStripRight();
-
-        canvas.save();
-        canvas.clipRect(left, 0, right, bar);
-        float x = left - candidateStripScroll;
-        paint.setTextSize(dp(14));
-        for (Candidate candidate : candidates) {
-            float width = candidateWidth(candidate);
-            RectF rect = new RectF(x, dp(4), x + width - dp(4), bar - dp(4));
-            paint.setColor(candidate.focused ? HIGHLIGHT_COLOR : dev.kxki.keyapp.keyboard.KeyboardTheme.CANDIDATE_CHIP);
-            canvas.drawRoundRect(rect, dp(8), dp(8), paint);
-            x += width;
-        }
-        canvas.restore();
-
-        if (!candidatesExpanded) return;
-        float rowHeight = dp(36);
-        float top = bar;
-        float bottom = candidateAreaHeight();
-        int visibleRows = Math.max(1, (int) ((bottom - top) / rowHeight));
-        for (int row = 0; row < visibleRows; row++) {
-            int index = candidateScroll + row;
-            if (index >= candidates.size()) break;
-            Candidate candidate = candidates.get(index);
-            RectF rect = new RectF(keyboardLeft() + dp(8), top + row * rowHeight + dp(2),
-                    keyboardRight() - dp(8), top + (row + 1) * rowHeight - dp(2));
-            paint.setColor(candidate.focused ? HIGHLIGHT_COLOR : dev.kxki.keyapp.keyboard.KeyboardTheme.CANDIDATE_ROW);
-            canvas.drawRoundRect(rect, dp(7), dp(7), paint);
-        }
-    }
-
-    private void drawCandidateLabels(Canvas canvas) {
-        float bar = dp(CANDIDATE_BAR_DP);
-        if (!japanese || candidates.isEmpty()) return;
-
-        paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(dp(12));
-        paint.setColor(privateMode ? Color.rgb(255, 204, 110) : Color.rgb(180, 190, 210));
-        canvas.drawText(privateMode ? "P" : "p", keyboardLeft() + dp(17),
-                centeredY(bar / 2), paint);
-
-        if (!engineAvailable) {
-            paint.setTextAlign(Paint.Align.LEFT);
-            paint.setColor(Color.rgb(255, 194, 120));
-            paint.setTextSize(dp(13));
-            canvas.drawText("Kana only · Mozc unavailable", keyboardLeft() + dp(36),
-                    centeredY(bar / 2), paint);
-            return;
-        }
-
-        float left = keyboardLeft() + dp(34);
-        float right = candidateStripRight();
-        canvas.save();
-        canvas.clipRect(left, 0, right, bar);
-        float x = left - candidateStripScroll;
-        paint.setTextSize(dp(14));
-        for (Candidate candidate : candidates) {
-            float width = candidateWidth(candidate);
-            RectF rect = new RectF(x, dp(4), x + width - dp(4), bar - dp(4));
-            paint.setColor(Color.rgb(225, 225, 238));
-            paint.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText(candidate.value, rect.centerX(), centeredY(rect.centerY()), paint);
-            x += width;
-        }
-        canvas.restore();
-        drawAddWordButton(canvas, bar);
-        paint.setColor(Color.rgb(210, 210, 230));
-        paint.setTextSize(dp(18));
-        canvas.drawText(candidatesExpanded ? "⌃" : "⌄", keyboardRight() - dp(18),
-                centeredY(bar / 2), paint);
-
-        if (!candidatesExpanded) return;
-        float rowHeight = dp(36);
-        float top = bar;
-        float bottom = candidateAreaHeight();
-        int visibleRows = Math.max(1, (int) ((bottom - top) / rowHeight));
-        for (int row = 0; row < visibleRows; row++) {
-            int index = candidateScroll + row;
-            if (index >= candidates.size()) break;
-            Candidate candidate = candidates.get(index);
-            RectF rect = new RectF(keyboardLeft() + dp(8), top + row * rowHeight + dp(2),
-                    keyboardRight() - dp(8), top + (row + 1) * rowHeight - dp(2));
-            paint.setTextAlign(Paint.Align.LEFT);
-            paint.setTextSize(dp(16));
-            paint.setColor(Color.rgb(232, 232, 242));
-            canvas.drawText(candidate.value, rect.left + dp(12), centeredY(rect.centerY()), paint);
-            if (!candidate.label.isEmpty()) {
-                paint.setTextAlign(Paint.Align.RIGHT);
-                paint.setTextSize(dp(11));
-                paint.setColor(Color.rgb(175, 180, 200));
-                canvas.drawText(candidate.label, rect.right - dp(12), centeredY(rect.centerY()), paint);
-            }
-        }
-    }
-
-    private float candidateStripRight() {
-        return keyboardRight() - dp(showAddWord() ? 74 : 36);
-    }
-
-    private RectF addWordRect(float bar) {
-        float right = keyboardRight();
-        return new RectF(right - dp(70), dp(4), right - dp(42), bar - dp(4));
-    }
-
-    private void drawAddWordButton(Canvas canvas, float bar) {
-        if (!showAddWord()) return;
-        RectF rect = addWordRect(bar);
-        paint.setColor(dev.kxki.keyapp.keyboard.KeyboardTheme.CANDIDATE_CHIP);
-        canvas.drawRoundRect(rect, dp(8), dp(8), paint);
-        paint.setColor(Color.rgb(225, 225, 238));
-        paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(dp(18));
-        canvas.drawText("+", rect.centerX(), centeredY(rect.centerY()), paint);
-    }
-
-    private float candidateAreaHeight() {
-        return dp(CANDIDATE_BAR_DP + (candidatesExpanded ? EXPANDED_CANDIDATES_DP : 0));
-    }
-
-    private void buildKeys() {
-        KeyLayout.Input input = new KeyLayout.Input();
-        input.japanese = japanese;
-        input.symbols = symbols;
-        input.numberMode = numberMode;
-        input.clipboard = clipboard;
-        input.shifted = shifted;
-        input.clipboardHistory = clipboardHistory;
-        input.clipboardScroll = clipboardScroll;
-        input.leftPx = keyboardLeft();
-        input.topPx = candidateAreaHeight() + dp(8);
-        input.widthPx = Math.round(keyboardRight() - keyboardLeft());
-        input.keyHeightPx = keyHeight();
-        input.pitchPx = keyPitch();
-        input.gapPx = dp(keyGapDp);
-        input.marginPx = dp(12);
-        keys.clear();
-        keys.addAll(KeyLayout.build(input));
-    }
-
-    @Override public boolean onTouchEvent(MotionEvent event) {
-        if (resizeMode) return handleResizeTouch(event);
-        buildKeys();
-        int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            cancelPointers();
-            startPointer(event, event.getActionIndex());
-        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
-            startPointer(event, event.getActionIndex());
-        } else if (action == MotionEvent.ACTION_MOVE) {
-            movePointers(event);
-        } else if (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP) {
-            finishPointer(event, event.getActionIndex());
-        } else if (action == MotionEvent.ACTION_CANCEL) {
-            // Abort in-flight presses only; completed-release fades animate out.
-            cancelPointers();
-        }
-        return true;
-    }
-
-    private boolean handleResizeTouch(MotionEvent event) {
-        int eventAction = event.getActionMasked();
-        if (eventAction == MotionEvent.ACTION_DOWN) {
-            float x = event.getX();
-            float y = event.getY();
-            float slop = dp(28);
-            boolean withinWidth = x >= keyboardLeft() - slop
-                    && x <= keyboardRight() + slop;
-            boolean withinHeight = y >= 0 && y <= keyboardBoundary() + slop;
-            resizeEdges = 0;
-            if (withinHeight && Math.abs(x - keyboardLeft()) <= slop) {
-                resizeEdges |= RESIZE_LEFT;
-            }
-            if (withinWidth && y <= slop) resizeEdges |= RESIZE_TOP;
-            if (withinHeight && Math.abs(x - keyboardRight()) <= slop) {
-                resizeEdges |= RESIZE_RIGHT;
-            }
-            if (withinWidth && Math.abs(y - keyboardBoundary()) <= slop) {
-                resizeEdges |= RESIZE_BOTTOM;
-            }
-            if (resizeEdges == 0 && x > keyboardLeft() && x < keyboardRight()
-                    && y > 0 && y < keyboardBoundary()) resizeEdges = RESIZE_MOVE;
-            if (resizeEdges == 0) return true;
-            resizePointerId = event.getPointerId(0);
-            resizeDownRawX = event.getRawX();
-            resizeDownRawY = event.getRawY();
-            resizeStartWidthDp = keyboardWidthDp;
-            resizeStartHeightDp = keyboardHeightDp;
-            resizeStartLeftDp = keyboardLeftDp;
-            resizeStartGapDp = bottomGapDp;
-        } else if (eventAction == MotionEvent.ACTION_MOVE
-                && resizePointerId != MotionEvent.INVALID_POINTER_ID) {
-            int index = event.findPointerIndex(resizePointerId);
-            if (index < 0) return true;
-            int dx = pxToDp(event.getRawX() - resizeDownRawX);
-            int dy = pxToDp(event.getRawY() - resizeDownRawY);
-            int minWidth = Math.min(MIN_WIDTH_DP, availableWidthDp);
-            if ((resizeEdges & RESIZE_LEFT) != 0) {
-                int right = resizeStartLeftDp + resizeStartWidthDp;
-                keyboardLeftDp = clamp(resizeStartLeftDp + dx, 0, right - minWidth);
-                keyboardWidthDp = right - keyboardLeftDp;
-            } else if ((resizeEdges & RESIZE_RIGHT) != 0) {
-                int maxRight = availableWidthDp == Integer.MAX_VALUE
-                        ? pxToDp(getResources().getDisplayMetrics().widthPixels)
-                        : availableWidthDp;
-                int right = clamp(resizeStartLeftDp + resizeStartWidthDp + dx,
-                        resizeStartLeftDp + minWidth, maxRight);
-                keyboardWidthDp = right - resizeStartLeftDp;
-            } else if ((resizeEdges & RESIZE_MOVE) != 0) {
-                keyboardLeftDp = clamp(resizeStartLeftDp + dx, 0,
-                        Math.max(0, availableWidthDp - resizeStartWidthDp));
-            }
-            if ((resizeEdges & RESIZE_TOP) != 0) {
-                int maxHeight = availableHeightDp == Integer.MAX_VALUE ? MAX_HEIGHT_DP
-                        : Math.min(MAX_HEIGHT_DP, availableHeightDp - resizeStartGapDp);
-                keyboardHeightDp = clamp(resizeStartHeightDp - dy,
-                        Math.min(MIN_HEIGHT_DP, maxHeight), maxHeight);
-            } else if ((resizeEdges & RESIZE_BOTTOM) != 0) {
-                int total = resizeStartHeightDp + resizeStartGapDp;
-                keyboardHeightDp = clamp(resizeStartHeightDp + dy,
-                        Math.min(MIN_HEIGHT_DP, total), Math.min(MAX_HEIGHT_DP, total));
-                bottomGapDp = total - keyboardHeightDp;
-            } else if ((resizeEdges & RESIZE_MOVE) != 0) {
-                int maxGap = availableHeightDp == Integer.MAX_VALUE
-                        ? pxToDp(getResources().getDisplayMetrics().heightPixels)
-                        : Math.max(0, availableHeightDp - resizeStartHeightDp);
-                bottomGapDp = clamp(resizeStartGapDp - dy, 0, maxGap);
-            }
-            constrainFrame();
-            requestLayout();
-            invalidate();
-        } else if (eventAction == MotionEvent.ACTION_UP
-                || eventAction == MotionEvent.ACTION_CANCEL) {
-            resizePointerId = MotionEvent.INVALID_POINTER_ID;
-            resizeEdges = 0;
-        }
-        return true;
+        int width = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED
+                ? Math.round(keyboardRight()) : MeasureSpec.getSize(widthMeasureSpec);
+        setMeasuredDimension(width, keyboardBoundary() + dp(measuredGapDp));
+        invalidateKeys();
     }
 
     private void constrainFrame() {
@@ -871,111 +381,326 @@ public final class KeyboardView extends View {
 
     private float keyboardLeft() { return dp(keyboardLeftDp); }
 
-    private float keyboardRight() { return keyboardLeft() + dp(keyboardWidthDp); }
+    private float keyboardRight() {
+        return keyboardWidthDp == Integer.MAX_VALUE
+                ? keyboardLeft() + getWidth() : keyboardLeft() + dp(keyboardWidthDp);
+    }
 
-    private int keyboardBoundary() {
-        return dp(keyboardHeightDp + (candidatesExpanded ? EXPANDED_CANDIDATES_DP : 0));
+    private int keyboardBoundary() { return dp(keyboardHeightDp); }
+
+    private float keysTop() { return bar.barHeight() + dp(KeyboardTheme.KEYS_TOP_PADDING_DP); }
+
+    private float keysBottom() {
+        return keyboardBoundary() - dp(KeyboardTheme.KEYS_BOTTOM_PADDING_DP);
     }
 
     private float keyHeight() {
-        float top = candidateAreaHeight() + dp(8);
-        return Math.max(dp(24),
-                (keyboardBoundary() - dp(12) - top - dp(keyGapDp) * 3) / 4f);
+        return Math.max(dp(KeyboardTheme.MIN_KEY_HEIGHT_DP),
+                (keysBottom() - keysTop() - dp(keyGapDp) * 3) / 4f);
     }
 
-    private float keyPitch() { return keyHeight() + dp(keyGapDp); }
+    // ------------------------------------------------------------------ layout
+
+    private void invalidateKeys() {
+        keysDirty = true;
+        invalidate();
+    }
+
+    /** Rebuilds keys only when something they depend on changed. */
+    private void ensureLayout() {
+        if (keysDirty) {
+            keysDirty = false;
+            KeyLayout.Input input = new KeyLayout.Input();
+            input.mode = mode;
+            input.clipboardHistory = clipboardHistory;
+            input.clipboardScroll = clipboardScroll;
+            input.enterLabel = enterLabel;
+            input.leftPx = keyboardLeft();
+            input.topPx = keysTop();
+            input.widthPx = keyboardRight() - keyboardLeft();
+            input.keyHeightPx = keyHeight();
+            input.pitchPx = keyHeight() + dp(keyGapDp);
+            input.gapPx = dp(keyGapDp);
+            input.marginPx = dp(KeyboardTheme.KEYS_SIDE_MARGIN_DP);
+            input.split = isSplitActive();
+            input.splitGapPx = dp(SplitMode.gapDp(drawnWidthDp(), splitGapPercent));
+            keys = KeyLayout.build(input);
+        }
+        bar.setJapanese(mode.japanese);
+        bar.layout(keyboardLeft(), keyboardRight(), keysBottom(), paint);
+    }
+
+    // ----------------------------------------------------------------- drawing
+
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        ensureLayout();
+        long now = SystemClock.uptimeMillis();
+        fades.prune(now);
+        paint.setColor(KeyboardTheme.SCRIM);
+        canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
+        // Layer order: backgrounds, release fades, then labels on top, which
+        // mirrors the pressed state (text over highlight).
+        bar.drawBackgrounds(canvas, paint);
+        boolean keysVisible = !bar.isExpanded();
+        if (keysVisible) drawKeyBackgrounds(canvas);
+        drawFades(canvas, now);
+        bar.drawLabels(canvas, paint, unavailableNotice);
+        if (keysVisible) {
+            drawKeyLabels(canvas, now);
+            drawFlickPreviews(canvas);
+        }
+        if (resizeMode) drawResizeHandles(canvas);
+        if (!fades.isEmpty()) postOnAnimation(fadeTick);
+    }
+
+    private boolean isHighlighted(KeyLayout.Key key) {
+        if (key.isInert()) return false;
+        return isPressed(key) || ("#shift".equals(key.value) && mode.shiftLocked);
+    }
+
+    private void drawKeyBackgrounds(Canvas canvas) {
+        float radius = dp(keyRadiusDp);
+        for (int i = 0; i < keys.size(); i++) {
+            KeyLayout.Key key = keys.get(i);
+            paint.setColor(KeyboardTheme.keyBackground(isHighlighted(key)));
+            canvas.drawRoundRect(key.rect(), radius, radius, paint);
+        }
+    }
+
+    private void drawKeyLabels(Canvas canvas, long now) {
+        if (cursorPointerId != MotionEvent.INVALID_POINTER_ID) return; // trackpad mode
+        paint.setTextAlign(Paint.Align.CENTER);
+        for (int i = 0; i < keys.size(); i++) {
+            KeyLayout.Key key = keys.get(i);
+            if (key.label.isEmpty()) continue;
+            if (isHighlighted(key)) {
+                paint.setColor(KeyboardTheme.PRESSED_LABEL);
+            } else {
+                // While the release fade animates the background still looks
+                // highlighted, so ease the label with the same progress.
+                paint.setColor(KeyboardTheme.fadingLabel(
+                        fades.progressFor(key.left, key.top, key.right, key.bottom, now)));
+            }
+            String label = fitLabel(key);
+            canvas.drawText(label, key.centerX(), centeredY(key.centerY()), paint);
+        }
+    }
+
+    /** Sizes the label to its key; shrinks, then ellipsizes, instead of overflowing. */
+    private String fitLabel(KeyLayout.Key key) {
+        String label = key.label;
+        float preferred = dp(label.codePointCount(0, label.length()) > 2
+                ? KeyboardTheme.KEY_LABEL_SMALL_DP : KeyboardTheme.KEY_LABEL_DP);
+        paint.setTextSize(preferred);
+        float available = key.width() - dp(8);
+        if (available <= 0) return "";
+        float width = paint.measureText(label);
+        if (width <= available) return label;
+        paint.setTextSize(Math.max(dp(KeyboardTheme.KEY_LABEL_MIN_DP),
+                preferred * available / width));
+        if (paint.measureText(label) <= available) return label;
+        return TextUtils.ellipsize(label, paint, available, TextUtils.TruncateAt.END).toString();
+    }
+
+    private void drawFades(Canvas canvas, long now) {
+        for (KeyFadeTracker.FadeFrame frame : fades.frames(now)) {
+            paint.setColor(KeyboardTheme.fadeColor(frame.progress));
+            canvas.drawRoundRect(frame.left, frame.top, frame.right, frame.bottom,
+                    frame.radiusPx, frame.radiusPx, paint);
+        }
+    }
+
+    private void drawFlickPreviews(Canvas canvas) {
+        float tile = dp(KeyboardTheme.FLICK_TILE_DP);
+        float radius = dp(keyRadiusDp);
+        int[] xs = {0, -1, 0, 1, 0};
+        int[] ys = {0, 0, -1, 0, 1};
+        paint.setTextAlign(Paint.Align.CENTER);
+        for (int pointer = 0; pointer < pointers.size(); pointer++) {
+            PointerState state = pointers.valueAt(pointer);
+            if (!state.flickPreview || state.flicks == null || state.key == null) continue;
+            float x = KeyboardGeometry.clamp(state.key.centerX(), keyboardLeft() + tile * 1.5f,
+                    keyboardRight() - tile * 1.5f);
+            float y = KeyboardGeometry.clamp(state.key.centerY(), tile * 1.5f,
+                    keyboardBoundary() - tile * 1.5f);
+            int selected = FlickMap.flickIndex(
+                    state.x - state.downX, state.y - state.downY, dp(FLICK_THRESHOLD_DP));
+            for (int i = 1; i < state.flicks.length; i++) {
+                if (!state.flickGuide && i != selected) continue;
+                float left = x + xs[i] * tile - tile / 2;
+                float top = y + ys[i] * tile - tile / 2;
+                paint.setColor(i == selected ? KeyboardTheme.HIGHLIGHT : KeyboardTheme.FLICK_GUIDE);
+                canvas.drawRoundRect(left, top, left + tile, top + tile, radius, radius, paint);
+                paint.setColor(i == selected ? KeyboardTheme.PRESSED_LABEL : KeyboardTheme.KEY_LABEL);
+                paint.setTextSize(dp(i == selected ? 24 : 18));
+                canvas.drawText(state.flicks[i], left + tile / 2, centeredY(top + tile / 2), paint);
+            }
+        }
+    }
+
+    private void drawResizeHandles(Canvas canvas) {
+        float left = keyboardLeft();
+        float right = keyboardRight();
+        float bottom = keyboardBoundary();
+        float inset = dp(3);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(2));
+        paint.setColor(KeyboardTheme.RESIZE_FRAME);
+        canvas.drawRect(left + inset, inset, right - inset, bottom - inset, paint);
+        paint.setStyle(Paint.Style.FILL);
+        float radius = dp(6);
+        float[] xs = {left + radius, (left + right) / 2f, right - radius};
+        float[] ys = {radius, bottom / 2f, bottom - radius};
+        for (float x : xs) {
+            canvas.drawCircle(x, ys[0], radius, paint);
+            canvas.drawCircle(x, ys[2], radius, paint);
+        }
+        canvas.drawCircle(xs[0], ys[1], radius, paint);
+        canvas.drawCircle(xs[2], ys[1], radius, paint);
+    }
+
+    // ------------------------------------------------------------------- fades
+
+    private void startFade(RectF rect, float radiusPx) {
+        if (!keyFadeEnabled || rect == null) return;
+        fades.add(rect.left, rect.top, rect.right, rect.bottom, radiusPx,
+                SystemClock.uptimeMillis());
+        postInvalidateOnAnimation();
+    }
+
+    private void clearFades() {
+        if (fades.isEmpty()) return;
+        fades.clear();
+        removeCallbacks(fadeTick);
+        invalidate();
+    }
+
+    // ------------------------------------------------------------------- touch
+
+    @Override public boolean onTouchEvent(MotionEvent event) {
+        if (resizeMode) return handleResizeTouch(event);
+        ensureLayout();
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                cancelPointers();
+                startPointer(event, event.getActionIndex());
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                startPointer(event, event.getActionIndex());
+                break;
+            case MotionEvent.ACTION_MOVE:
+                movePointers(event);
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+            case MotionEvent.ACTION_UP:
+                finishPointer(event, event.getActionIndex());
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                // Abort in-flight presses only; completed-release fades animate out.
+                cancelPointers();
+                break;
+            default:
+                break;
+        }
+        return true;
+    }
 
     private void startPointer(MotionEvent event, int index) {
         if (cursorPointerId != MotionEvent.INVALID_POINTER_ID) return;
         int id = event.getPointerId(index);
         float x = event.getX(index);
         float y = event.getY(index);
-        boolean candidate = candidatePointerId == MotionEvent.INVALID_POINTER_ID
-                && x >= keyboardLeft() && x < keyboardRight()
-                && y < candidateAreaHeight() && japanese && !candidates.isEmpty();
-        int keyIndex = candidate ? -1 : keyAt(x, y);
-        PointerState state = new PointerState(keyIndex < 0 ? null : keys.get(keyIndex), x, y,
-                event.getEventTime(), candidate, candidate && y < dp(CANDIDATE_BAR_DP));
-        if (clipboard && state.key != null && state.key.value.startsWith("#clipboard:")) {
-            // Snapshot what the user pressed so a history update between DOWN/UP
-            // cannot redirect the paste to a different entry.
-            try {
-                int snapshotIndex =
-                        Integer.parseInt(state.key.value.substring("#clipboard:".length()));
-                if (snapshotIndex >= 0 && snapshotIndex < clipboardHistory.size()) {
-                    state.clipboardText = clipboardHistory.get(snapshotIndex);
-                }
-            } catch (NumberFormatException ignored) {
-                state.clipboardText = null;
-            }
+        if (bar.owns(x, y)) {
+            if (barPointerId != MotionEvent.INVALID_POINTER_ID) return;
+            barPointerId = id;
+            pointers.put(id, new PointerState(id, KIND_BAR, null, x, y, event.getEventTime()));
+            return;
+        }
+        if (bar.isExpanded()) return; // keys are covered by the candidate list
+
+        int keyIndex = KeyLayout.hitTest(keys, x, y, dp(3), dp(4));
+        KeyLayout.Key key = keyIndex < 0 ? null : keys.get(keyIndex);
+        if (key != null && key.isInert()) key = null;
+        PointerState state = new PointerState(id, KIND_KEY, key, x, y, event.getEventTime());
+        if (mode.clipboard && key != null && key.value.startsWith(ClipboardLayout.PASTE_PREFIX)) {
+            // Snapshot what the user pressed so a history update between
+            // DOWN/UP cannot redirect the paste to a different entry.
+            state.clipboardText = ClipboardLogic.resolvePaste(key.value, clipboardHistory, null);
         }
         pointers.put(id, state);
-        if (candidate) candidatePointerId = id;
-        if (state.key != null && "#del".equals(state.key.value)) {
-            state.repeat = new Runnable() {
+        if (key != null) scheduleLongPress(state);
+        invalidate();
+    }
+
+    /** Each key has at most one hold behavior, so one pending runnable suffices. */
+    private void scheduleLongPress(PointerState state) {
+        String value = state.key.value;
+        long longPress = ViewConfiguration.getLongPressTimeout();
+        if ("#del".equals(value)) {
+            state.pending = new Runnable() {
                 @Override public void run() {
-                    if (pointers.get(id) != state) return;
-                    handle(state.key, 0, 0);
-                    repeatHandler.postDelayed(this, 50);
+                    if (pointers.get(state.id) != state) return;
+                    state.consumed = true; // release must not add another delete
+                    dispatchBackspace(0, 0);
+                    handler.postDelayed(this, DELETE_REPEAT_INTERVAL_MS);
                 }
             };
-            repeatHandler.postDelayed(state.repeat, 400);
-        } else if (state.key != null && "#shift".equals(state.key.value)) {
-            state.shiftLongPress = () -> {
-                if (pointers.get(id) != state) return;
-                shiftLocked = !shiftLocked;
-                shifted = shiftLocked;
-                state.shiftLongPressed = true;
-                invalidate();
+            handler.postDelayed(state.pending, DELETE_REPEAT_START_MS);
+        } else if ("#shift".equals(value)) {
+            state.pending = () -> {
+                if (pointers.get(state.id) != state) return;
+                state.consumed = true;
+                boolean lock = !mode.shiftLocked;
+                setMode(mode.withShift(lock, lock));
+                haptics.longPress();
             };
-            repeatHandler.postDelayed(state.shiftLongPress, ViewConfiguration.getLongPressTimeout());
-        } else if (state.key != null && isEnglishPanel()
-                && EnglishTextRules.longPressAlt(state.key.value) != null) {
-            final String alt = EnglishTextRules.longPressAlt(state.key.value);
-            state.keyLongPress = () -> {
-                if (pointers.get(id) != state) return;
-                state.keyLongPressed = true;
+            handler.postDelayed(state.pending, longPress);
+        } else if (mode.isEnglishPanel() && EnglishTextRules.longPressAlt(value) != null) {
+            String alt = EnglishTextRules.longPressAlt(value);
+            state.pending = () -> {
+                if (pointers.get(state.id) != state) return;
+                state.consumed = true;
                 if (action != null) action.onRawText(alt);
                 startFade(state.key.rect(), dp(keyRadiusDp));
-                try {
-                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                } catch (RuntimeException ignored) {
-                    // Haptics must never break key handling.
-                }
+                haptics.longPress();
                 invalidate();
             };
-            repeatHandler.postDelayed(state.keyLongPress, ViewConfiguration.getLongPressTimeout());
-        } else if (state.key != null && " ".equals(state.key.value)) {
-            state.spaceLongPress = () -> {
-                if (pointers.get(id) != state) return;
-                for (int i = pointers.size() - 1; i >= 0; i--) {
-                    if (pointers.valueAt(i) == state) continue;
-                    cancelCallbacks(pointers.valueAt(i));
-                    pointers.removeAt(i);
-                }
-                candidatePointerId = MotionEvent.INVALID_POINTER_ID;
-                cursorPointerId = id;
-                state.cursorMode = true;
-                state.cursorEventX = state.cursorX;
-                state.cursorEventTime = SystemClock.uptimeMillis();
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                invalidate();
+            handler.postDelayed(state.pending, longPress);
+        } else if (" ".equals(value)) {
+            state.pending = () -> {
+                if (pointers.get(state.id) != state) return;
+                enterCursorMode(state);
             };
-            repeatHandler.postDelayed(state.spaceLongPress, ViewConfiguration.getLongPressTimeout());
-        }
-        if (state.key != null && japanese && !symbols && !numberMode) {
-            state.flicks = flickRow(state.key.value);
-            if (state.flicks != null && flickPreviewEnabled) {
-                state.flickLongPress = () -> {
-                    if (pointers.get(id) != state || !flickPreviewEnabled) return;
+            handler.postDelayed(state.pending, longPress);
+        } else if (mode.isFlickEntry() && FlickMap.flickRow(value) != null) {
+            state.flicks = FlickMap.flickRow(value);
+            if (flickPreviewEnabled) {
+                state.pending = () -> {
+                    if (pointers.get(state.id) != state || !flickPreviewEnabled) return;
                     state.flickPreview = true;
                     state.flickGuide = true;
                     invalidate();
                 };
-                repeatHandler.postDelayed(
-                        state.flickLongPress, ViewConfiguration.getLongPressTimeout());
+                handler.postDelayed(state.pending, longPress);
             }
         }
+    }
+
+    /** Space long-press: the keyboard becomes a trackpad for this pointer. */
+    private void enterCursorMode(PointerState state) {
+        for (int i = pointers.size() - 1; i >= 0; i--) {
+            PointerState other = pointers.valueAt(i);
+            if (other == state) continue;
+            cancelPending(other);
+            pointers.removeAt(i);
+        }
+        barPointerId = MotionEvent.INVALID_POINTER_ID;
+        cursorPointerId = state.id;
+        state.cursorMode = true;
+        state.cursorEventX = state.cursorX;
+        state.cursorEventTime = SystemClock.uptimeMillis();
+        haptics.longPress();
         invalidate();
     }
 
@@ -987,58 +712,57 @@ public final class KeyboardView extends View {
             float y = event.getY(i);
             if (state.cursorMode) {
                 moveCursor(state, x, y, event.getEventTime());
-                continue;
-            }
-            if (clipboard && !state.candidate && !state.cursorMode) {
-                // Scroll from anywhere in clipboard mode so users don't have to
-                // start the drag exactly on a history row. A real scroll suppresses
-                // the tap (including Clear) on release.
-                float delta = y - state.clipboardY;
-                if (Math.abs(y - state.downY) > dp(12)) state.clipboardDrag = true;
-                int steps = (int) (-delta / dp(32));
-                if (steps != 0) {
-                    clipboardScroll = ClipboardLogic.clampScroll(
-                            clipboardScroll + steps, clipboardHistory.size());
-                    state.clipboardY += -steps * dp(32);
-                    invalidate();
-                }
-                if (state.clipboardDrag) continue;
-                // Not dragging yet: fall through to normal tap handling, but skip
-                // flick tracking which does not apply to clipboard rows.
-                state.cursorX = x;
-                state.cursorY = y;
-                continue;
-            }
-            if (!state.candidate) {
+            } else if (state.kind == KIND_BAR) {
+                moveBarPointer(state, x, y);
+            } else if (mode.clipboard) {
+                moveClipboardPointer(state, y);
+            } else {
                 if (Math.abs(x - state.downX) + Math.abs(y - state.downY)
                         > dp(FLICK_THRESHOLD_DP)) {
-                    cancelCallbacks(state);
+                    cancelPending(state);
                     if (state.flicks != null && flickPreviewEnabled) state.flickPreview = true;
                 }
-                state.cursorX = x;
-                state.cursorY = y;
                 if (state.flickPreview) invalidate();
-                continue;
             }
-            if (state.candidateStrip) {
-                if (Math.abs(x - state.downX) > dp(8)) state.candidateDrag = true;
-                if (state.candidateDrag) {
-                    candidateStripScroll = clamp(
-                            candidateStripScroll - (x - state.candidateX), 0, candidateStripMaxScroll);
-                    state.candidateX = x;
-                    invalidate();
-                }
-                continue;
-            }
-            if (!candidatesExpanded) continue;
-            float delta = y - state.candidateY;
-            if (Math.abs(delta) > dp(10)) {
-                state.candidateDrag = true;
-                int steps = (int) (-delta / dp(28));
-                candidateScroll = clamp(candidateScroll + steps, 0, Math.max(0, candidates.size() - 1));
-                state.candidateY = y;
+            state.x = x;
+            state.y = y;
+        }
+    }
+
+    private void moveBarPointer(PointerState state, float x, float y) {
+        if (state.downY < bar.barHeight()) {
+            if (!bar.isInStrip(state.downX, state.downY)) return;
+            if (Math.abs(x - state.downX) > dp(8)) state.dragging = true;
+            if (state.dragging) {
+                bar.scrollStrip(x - state.lastX);
+                state.lastX = x;
                 invalidate();
             }
+            return;
+        }
+        float delta = y - state.lastY;
+        if (Math.abs(y - state.downY) > dp(10)) state.dragging = true;
+        int steps = (int) (-delta / dp(LIST_SCROLL_STEP_DP));
+        if (state.dragging && steps != 0) {
+            bar.scrollList(steps);
+            state.lastY -= steps * dp(LIST_SCROLL_STEP_DP);
+            invalidate();
+        }
+    }
+
+    /** Scroll from anywhere in clipboard mode; a real scroll suppresses the tap. */
+    private void moveClipboardPointer(PointerState state, float y) {
+        if (Math.abs(y - state.downY) > dp(12)) {
+            state.dragging = true;
+            cancelPending(state);
+        }
+        int steps = (int) (-(y - state.clipboardY) / dp(CLIPBOARD_SCROLL_STEP_DP));
+        if (steps == 0) return;
+        int next = ClipboardLogic.clampScroll(clipboardScroll + steps, clipboardHistory.size());
+        state.clipboardY -= steps * dp(CLIPBOARD_SCROLL_STEP_DP);
+        if (next != clipboardScroll) {
+            clipboardScroll = next;
+            invalidateKeys();
         }
     }
 
@@ -1048,61 +772,138 @@ public final class KeyboardView extends View {
         if (state == null) return;
         float x = event.getX(index);
         float y = event.getY(index);
-        cancelCallbacks(state);
+        cancelPending(state);
         pointers.remove(id);
         if (state.cursorMode) {
             moveCursor(state, x, y, event.getEventTime());
             cursorPointerId = MotionEvent.INVALID_POINTER_ID;
-        } else if (state.candidate) {
-            if (candidatePointerId == id) candidatePointerId = MotionEvent.INVALID_POINTER_ID;
+        } else if (state.kind == KIND_BAR) {
+            if (barPointerId == id) barPointerId = MotionEvent.INVALID_POINTER_ID;
+            if (!state.dragging) handleBarTap(x, y);
+        } else if (state.dragging || state.consumed || state.key == null) {
+            // Scrolled, already handled by a long-press, or released off-key.
+        } else {
             performClick();
-            handleCandidateTouch(x, y, state.candidateDrag);
-        } else if (state.clipboardDrag) {
-            // Vertical scroll: suppress the tap, including Clear.
-        } else if (state.keyLongPressed) {
-            // Long-press alternate already committed; suppress the base letter.
-        } else if (state.key != null
-                && !(state.shiftLongPressed && "#shift".equals(state.key.value))) {
-            performClick();
-            tapHaptic();
-            if (state.key.value.startsWith("#clipboard:")) {
-                String text = ClipboardLogic.resolvePaste(
-                        state.key.value, clipboardHistory, state.clipboardText);
-                if (text != null && action != null) action.onRawText(text);
-            } else {
-                handle(state.key, x - state.downX, y - state.downY);
-            }
+            haptics.tap();
+            handleKey(state, x - state.downX, y - state.downY);
             startFade(state.key.rect(), dp(keyRadiusDp));
         }
         invalidate();
     }
 
-    private void tapHaptic() {
-        if (!hapticEnabled) return;
-        try {
-            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-        } catch (RuntimeException ignored) {
-            // Haptics must never break key handling.
+    private void handleBarTap(float x, float y) {
+        ensureLayout();
+        CandidateBar.Hit hit = bar.hit(x, y);
+        switch (hit.target) {
+            case PRIVACY:
+                performClick();
+                if (action != null) action.onPrivateModeToggle();
+                break;
+            case ADD_WORD:
+                performClick();
+                startFade(hit.rect, hit.radiusPx);
+                if (action != null) action.onAddWordRequested();
+                break;
+            case EXPAND:
+                performClick();
+                bar.toggleExpanded();
+                cancelKeyPointers();
+                break;
+            case CHIP:
+            case ROW:
+                performClick();
+                startFade(hit.rect, hit.radiusPx);
+                if (hit.target == CandidateBar.Target.ROW) bar.collapse();
+                if (action != null) action.onCandidate(hit.candidate.id);
+                break;
+            default:
+                break;
         }
-    }
-
-    private void cancelCallbacks(PointerState state) {        if (state.repeat != null) repeatHandler.removeCallbacks(state.repeat);
-        if (state.shiftLongPress != null) repeatHandler.removeCallbacks(state.shiftLongPress);
-        if (state.keyLongPress != null) repeatHandler.removeCallbacks(state.keyLongPress);
-        if (state.spaceLongPress != null) repeatHandler.removeCallbacks(state.spaceLongPress);
-        if (state.flickLongPress != null) repeatHandler.removeCallbacks(state.flickLongPress);
-    }
-
-    private void cancelPointers() {
-        for (int i = 0; i < pointers.size(); i++) cancelCallbacks(pointers.valueAt(i));
-        pointers.clear();
-        candidatePointerId = MotionEvent.INVALID_POINTER_ID;
-        cursorPointerId = MotionEvent.INVALID_POINTER_ID;
         invalidate();
     }
 
+    private void handleKey(PointerState state, float dx, float dy) {
+        String value = state.key.value;
+        if (KeyboardMode.isPanelKey(value)) {
+            if ("#clip".equals(value)) clipboardScroll = 0;
+            setMode(mode.onPanelKey(value));
+            return;
+        }
+        if (action == null) return;
+        switch (value) {
+            case "#del":
+                dispatchBackspace(dx, dy);
+                return;
+            case "#enter":
+                action.onEnter();
+                return;
+            case "#shift":
+                tapShift();
+                return;
+            case "#clear":
+                action.onClipboardClear();
+                return;
+            case "#small":
+                action.onKanaModifier();
+                return;
+            default:
+                break;
+        }
+        if (value.startsWith(ClipboardLayout.PASTE_PREFIX)) {
+            String text = ClipboardLogic.resolvePaste(value, clipboardHistory, state.clipboardText);
+            if (text != null) action.onRawText(text);
+            return;
+        }
+        if (" ".equals(value)) {
+            action.onSpace(mode.isConversionSpace());
+            return;
+        }
+        if (mode.isEnglishPanel()) {
+            boolean upper = mode.shifted && value.length() == 1;
+            action.onRawText(upper ? value.toUpperCase(Locale.ROOT) : value);
+            setMode(mode.afterCharacter());
+        } else if (mode.commitsRawCharacters()) {
+            // Symbols' shift is a page switch, not a case change (π must stay π).
+            action.onRawText(value);
+        } else {
+            action.onKana(FlickMap.resolveFlick(value, dx, dy, dp(FLICK_THRESHOLD_DP)));
+        }
+    }
+
+    private void dispatchBackspace(float dx, float dy) {
+        if (action == null) return;
+        boolean japanese = mode.isBackspaceFlickEnabled();
+        DeleteRange range = japanese
+                ? DeleteRange.fromBackspaceFlick(dx, dy, dp(DELETE_FLICK_THRESHOLD_DP)) : null;
+        if (range == null) action.onBackspace(japanese);
+        else action.onDeleteRange(range);
+    }
+
+    /** Tap toggles shift; a quick second tap on the English panel locks caps. */
+    private void tapShift() {
+        long now = SystemClock.uptimeMillis();
+        boolean doubleTap = now - lastShiftTapMs <= ViewConfiguration.getDoubleTapTimeout();
+        if (doubleTap && mode.isEnglishPanel() && mode.shifted && !mode.shiftLocked) {
+            setMode(mode.withShift(true, true));
+            lastShiftTapMs = Long.MIN_VALUE / 2;
+        } else {
+            setMode(mode.toggledShift());
+            lastShiftTapMs = now;
+        }
+    }
+
+    private void setMode(KeyboardMode next) {
+        if (next.equals(mode)) return;
+        boolean panelChanged = next.japanese != mode.japanese || next.symbols != mode.symbols
+                || next.numberMode != mode.numberMode || next.clipboard != mode.clipboard;
+        mode = next;
+        bar.setJapanese(mode.japanese);
+        invalidateKeys();
+        if (panelChanged && action != null) action.onModeChanged(mode);
+    }
+
     private void moveCursor(PointerState state, float x, float y, long eventTime) {
-        float step = dp(CURSOR_STEP_DP);
+        float step = dp(KeyboardTheme.CURSOR_STEP_DP);
         float dx = x - state.cursorX;
         float dy = y - state.cursorY;
         long elapsed = eventTime - state.cursorEventTime;
@@ -1115,8 +916,8 @@ public final class KeyboardView extends View {
             if (horizontal == 0) return;
             state.cursorX += horizontal * step;
             state.cursorY = y;
-            int accelerated = CursorPhysics.accelerate(
-                    horizontal, horizontalSpeed, dp(CURSOR_ACCELERATION_DP_PER_SECOND));
+            int accelerated = CursorPhysics.accelerate(horizontal, horizontalSpeed,
+                    dp(KeyboardTheme.CURSOR_ACCELERATION_DP_PER_SECOND));
             if (action != null) action.onCursorMove(accelerated, 0);
         } else {
             int vertical = CursorPhysics.steps(dy, step);
@@ -1125,6 +926,41 @@ public final class KeyboardView extends View {
             state.cursorY += vertical * step;
             if (action != null) action.onCursorMove(0, vertical);
         }
+        haptics.cursorTick();
+    }
+
+    private void cancelPending(PointerState state) {
+        if (state.pending != null) {
+            handler.removeCallbacks(state.pending);
+            state.pending = null;
+        }
+    }
+
+    private void cancelPointers() {
+        for (int i = 0; i < pointers.size(); i++) cancelPending(pointers.valueAt(i));
+        pointers.clear();
+        barPointerId = MotionEvent.INVALID_POINTER_ID;
+        cursorPointerId = MotionEvent.INVALID_POINTER_ID;
+        invalidate();
+    }
+
+    /** Drops key presses (e.g. the candidate list now covers the keys). */
+    private void cancelKeyPointers() {
+        for (int i = pointers.size() - 1; i >= 0; i--) {
+            PointerState state = pointers.valueAt(i);
+            if (state.kind != KIND_KEY) continue;
+            cancelPending(state);
+            pointers.removeAt(i);
+        }
+        cursorPointerId = MotionEvent.INVALID_POINTER_ID;
+    }
+
+    private boolean isPressed(KeyLayout.Key key) {
+        for (int i = 0; i < pointers.size(); i++) {
+            PointerState state = pointers.valueAt(i);
+            if (state.kind == KIND_KEY && key.sameBounds(state.key)) return true;
+        }
+        return false;
     }
 
     @Override public boolean performClick() {
@@ -1132,177 +968,62 @@ public final class KeyboardView extends View {
         return true;
     }
 
-    private void handleCandidateTouch(float x, float y, boolean dragged) {
-        if (dragged) return;
-        if (x < keyboardLeft() + dp(34) && y < dp(CANDIDATE_BAR_DP)) {
-            if (action != null) action.onPrivateModeToggle();
-            return;
-        }
-        if (y < dp(CANDIDATE_BAR_DP) && showAddWord()
-                && addWordRect(dp(CANDIDATE_BAR_DP)).contains(x, y)) {
-            startFade(addWordRect(dp(CANDIDATE_BAR_DP)), dp(8));
-            if (action != null) action.onAddWordRequested();
-            return;
-        }
-        if (x > keyboardRight() - dp(38) && y < dp(CANDIDATE_BAR_DP)
-                && !candidates.isEmpty()) {
-            candidatesExpanded = !candidatesExpanded;
-            if (candidatesExpanded) candidateScroll = 0;
+    // ------------------------------------------------------------------ resize
+
+    private boolean handleResizeTouch(MotionEvent event) {
+        int eventAction = event.getActionMasked();
+        if (eventAction == MotionEvent.ACTION_DOWN) {
+            resizeEdges = ResizeGeometry.detectEdges(event.getX(), event.getY(),
+                    keyboardLeft(), keyboardRight(), keyboardBoundary(), dp(RESIZE_SLOP_DP));
+            if (resizeEdges == 0) return true;
+            resizePointerId = event.getPointerId(0);
+            resizeDownRawX = event.getRawX();
+            resizeDownRawY = event.getRawY();
+            resizeStart = new ResizeGeometry.Frame(
+                    keyboardWidthDp, keyboardHeightDp, keyboardLeftDp, bottomGapDp);
+        } else if (eventAction == MotionEvent.ACTION_MOVE
+                && resizePointerId != MotionEvent.INVALID_POINTER_ID && resizeStart != null) {
+            if (event.findPointerIndex(resizePointerId) < 0) return true;
+            int maxRight = availableWidthDp == Integer.MAX_VALUE
+                    ? pxToDp(getResources().getDisplayMetrics().widthPixels) : availableWidthDp;
+            int maxHeight = availableHeightDp == Integer.MAX_VALUE
+                    ? KeyboardGeometry.MAX_HEIGHT_DP
+                    : Math.min(KeyboardGeometry.MAX_HEIGHT_DP,
+                            availableHeightDp - resizeStart.bottomGapDp);
+            int maxGap = availableHeightDp == Integer.MAX_VALUE
+                    ? pxToDp(getResources().getDisplayMetrics().heightPixels)
+                    : Math.max(0, availableHeightDp - resizeStart.heightDp);
+            ResizeGeometry.Frame next = ResizeGeometry.applyDrag(resizeEdges, resizeStart,
+                    pxToDp(event.getRawX() - resizeDownRawX),
+                    pxToDp(event.getRawY() - resizeDownRawY),
+                    Math.min(KeyboardGeometry.MIN_WIDTH_DP, maxRight), maxRight, maxHeight, maxGap);
+            keyboardWidthDp = next.widthDp;
+            keyboardHeightDp = next.heightDp;
+            keyboardLeftDp = next.leftDp;
+            bottomGapDp = next.bottomGapDp;
+            constrainFrame();
+            invalidateKeys();
             requestLayout();
-            return;
-        }
-        for (CandidateHit hit : candidateHits) {
-            if (hit.rect.contains(x, y)) {
-                startFade(hit.rect, y < dp(CANDIDATE_BAR_DP) ? dp(8) : dp(7));
-                if (action != null) action.onCandidate(hit.candidate.id);
-                return;
-            }
-        }
-    }
-
-    private void handle(KeyLayout.Key key, float dx, float dy) {
-        if (action == null) return;
-        String value = key.value;
-        switch (value) {
-            case "#del":
-                DeleteRange range = japanese && !symbols
-                        ? DeleteRange.fromBackspaceFlick(dx, dy, dp(20)) : null;
-                if (range == null) action.onBackspace(japanese && !symbols);
-                else action.onDeleteRange(range);
-                return;
-            case "#enter": action.onEnter(); return;
-            case "#shift":
-                if (shiftLocked) shiftLocked = shifted = false;
-                else shifted = !shifted;
-                invalidate();
-                return;
-            case "#sym":
-                if (japanese) {
-                    japanese = false;
-                    action.onJapaneseChanged(false);
-                }
-                symbols = true;
-                numberMode = false;
-                clipboard = false;
-                invalidate();
-                return;
-            case "#num":
-                if (!japanese) {
-                    action.onJapaneseChanged(true);
-                }
-                japanese = true;
-                numberMode = true;
-                symbols = false;
-                clipboard = false;
-                invalidate();
-                return;
-            case "#abc":
-            case "#en":
-                if (japanese) action.onJapaneseChanged(false);
-                japanese = false;
-                symbols = false;
-                numberMode = false;
-                clipboard = false;
-                invalidate();
-                return;
-            case "#jp":
-                symbols = false;
-                numberMode = false;
-                clipboard = false;
-                if (!japanese) action.onJapaneseChanged(true);
-                japanese = true;
-                invalidate();
-                return;
-            case "#clip":
-                clipboard = !clipboard;
-                clipboardScroll = 0;
-                invalidate();
-                return;
-            case "#clear": action.onClipboardClear(); return;
-            case "#small":
-                action.onKanaModifier();
-                return;
-            default:
-                break;
-        }
-        if (value.startsWith("#clipboard:")) {
-            String text = ClipboardLogic.resolvePaste(value, clipboardHistory, null);
-            if (text != null) action.onRawText(text);
-            return;
-        }
-        if (value.isEmpty()) return;
-        if (japanese && numberMode && value.length() == 1 && !" ".equals(value)) {
-            action.onRawText(value);
-            return;
-        }
-        if (japanese && !symbols && value.length() == 1 && !" ".equals(value)) {
-            action.onKana(resolveFlick(value, dx, dy));
-        } else if (" ".equals(value)) {
-            action.onSpace(japanese && !symbols);
-        } else {
-            action.onRawText(shifted && value.length() == 1 ? value.toUpperCase(Locale.ROOT) : value);
-            if (shifted && !shiftLocked) {
-                shifted = false;
-                invalidate();
-            }
-        }
-    }
-
-    private int keyAt(float x, float y) {
-        return KeyLayout.hitTest(keys, x, y, dp(3), dp(4));
-    }
-
-    private boolean isPressed(KeyLayout.Key key) {
-        for (int i = 0; i < pointers.size(); i++) {
-            KeyLayout.Key pressed = pointers.valueAt(i).key;
-            if (pressed != null && pressed.sameBounds(key)) return true;
-        }
-        return false;
-    }
-
-    private float candidateWidth(Candidate candidate) {
-        return Math.max(dp(58), paint.measureText(candidate.value) + dp(24));
-    }
-
-    private boolean sameCandidateContent(List<Candidate> first, List<Candidate> second) {
-        if (first.size() != second.size()) return false;
-        for (int i = 0; i < first.size(); i++) {
-            Candidate a = first.get(i);
-            Candidate b = second.get(i);
-            if (a.id != b.id || !a.value.equals(b.value) || !a.label.equals(b.label)) return false;
+        } else if (eventAction == MotionEvent.ACTION_UP
+                || eventAction == MotionEvent.ACTION_CANCEL) {
+            resizePointerId = MotionEvent.INVALID_POINTER_ID;
+            resizeEdges = 0;
+            resizeStart = null;
         }
         return true;
     }
 
-    private int focusedCandidateId(List<Candidate> source) {
-        for (Candidate candidate : source) if (candidate.focused) return candidate.id;
-        return Integer.MIN_VALUE;
-    }
-
-    private String resolveFlick(String base, float dx, float dy) {
-        return FlickMap.resolveFlick(base, dx, dy, dp(FLICK_THRESHOLD_DP));
-    }
-
-    private int flickIndex(float dx, float dy) {
-        return FlickMap.flickIndex(dx, dy, dp(FLICK_THRESHOLD_DP));
-    }
-
-    private static String[] flickRow(String base) {
-        return FlickMap.flickRow(base);
-    }
+    // ----------------------------------------------------------------- helpers
 
     private float centeredY(float center) {
         Paint.FontMetrics metrics = paint.getFontMetrics();
         return center - (metrics.ascent + metrics.descent) / 2f;
     }
 
-    private int clamp(int value, int min, int max) { return KeyboardGeometry.clamp(value, min, max); }
-    private float clamp(float value, float min, float max) {
-        return KeyboardGeometry.clamp(value, min, max);
-    }
     private int pxToDp(float value) {
         return KeyboardGeometry.pxToDp(value, getResources().getDisplayMetrics().density);
     }
+
     private int dp(float value) {
         return KeyboardGeometry.dpToPx(value, getResources().getDisplayMetrics().density);
     }

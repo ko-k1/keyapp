@@ -122,7 +122,7 @@ public final class JapaneseImeControllerTest {
         assertEquals("かな", listener.composing);
         assertEquals(1, listener.composingCursor);
         controller.modifyKana();
-        assertEquals("ゕな", listener.composing);
+        assertEquals("がな", listener.composing);
         assertEquals(1, listener.composingCursor);
     }
 
@@ -172,6 +172,74 @@ public final class JapaneseImeControllerTest {
         assertEquals(1, listener.composingCursor);
     }
 
+    @Test public void spaceWithOnlySuggestionsCommitsAHalfWidthSpace() {
+        FakeTransport transport = new FakeTransport();
+        transport.suggestAfterCommit = true;
+        RecordingListener listener = new RecordingListener();
+        JapaneseImeController controller =
+                new JapaneseImeController(transport, listener, Runnable::run, Runnable::run);
+
+        controller.begin(false);
+        controller.setJapanese(true);
+        controller.kana("か");
+        controller.selectCandidate(42);
+        assertEquals("火", listener.committed);
+        assertEquals(1, listener.state.candidates.size());
+
+        int keysBefore = countSpaceKeys(transport);
+        controller.space(true);
+        assertEquals("火 ", listener.committed);
+        assertEquals(keysBefore, countSpaceKeys(transport));
+        assertTrue(listener.state.candidates.isEmpty());
+    }
+
+    @Test public void backspaceWithOnlySuggestionsDeletesInTheEditor() {
+        FakeTransport transport = new FakeTransport();
+        transport.suggestAfterCommit = true;
+        RecordingListener listener = new RecordingListener();
+        JapaneseImeController controller =
+                new JapaneseImeController(transport, listener, Runnable::run, Runnable::run);
+
+        controller.begin(false);
+        controller.setJapanese(true);
+        controller.kana("か");
+        controller.selectCandidate(42);
+        controller.backspace(true);
+        assertEquals(1, listener.deleted);
+        assertTrue(listener.state.candidates.isEmpty());
+    }
+
+    @Test public void resetCompositionForgetsTextWithoutTouchingTheEditor() {
+        FakeTransport transport = new FakeTransport();
+        RecordingListener listener = new RecordingListener();
+        JapaneseImeController controller =
+                new JapaneseImeController(transport, listener, Runnable::run, Runnable::run);
+
+        long first = controller.begin(false);
+        controller.setJapanese(true);
+        controller.kana("か");
+        assertEquals("か", controller.composingReading());
+
+        long next = controller.resetComposition();
+        assertTrue(next != first);
+        assertEquals("", controller.composingReading());
+        assertEquals("", listener.committed);
+        assertTrue(listener.state.candidates.isEmpty());
+        assertEquals(ProtoCommands.SessionCommand.CommandType.RESET_CONTEXT,
+                transport.last(ProtoCommands.Input.CommandType.SEND_COMMAND).getCommand().getType());
+    }
+
+    private static int countSpaceKeys(FakeTransport transport) {
+        int count = 0;
+        for (ProtoCommands.Input input : transport.inputs) {
+            if (input.getType() == ProtoCommands.Input.CommandType.SEND_KEY
+                    && input.getKey().getSpecialKey() == ProtoCommands.KeyEvent.SpecialKey.SPACE) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static final class FakeTransport implements ImeTransport {
         final List<ProtoCommands.Input> inputs = new ArrayList<>();
         boolean available = true;
@@ -180,6 +248,8 @@ public final class JapaneseImeControllerTest {
         String preedit = "";
         int preeditCursor;
         int selectedCandidateId = -1;
+        /** Mimic Mozc's post-commit (zero-query) suggestions. */
+        boolean suggestAfterCommit;
 
         @Override public boolean open() { return available; }
         @Override public boolean isAvailable() { return available; }
@@ -264,6 +334,11 @@ public final class JapaneseImeControllerTest {
                 selectedCandidateId = input.getCommand().getId();
                 output.setResult(ProtoCommands.Result.newBuilder()
                         .setType(ProtoCommands.Result.ResultType.STRING).setValue("火"));
+                if (suggestAfterCommit) {
+                    output.setAllCandidateWords(ProtoCandidateWindow.CandidateList.newBuilder()
+                            .addCandidates(ProtoCandidateWindow.CandidateWord.newBuilder()
+                                    .setId(90).setIndex(0).setValue("が")));
+                }
             }
             return ProtoCommands.Command.newBuilder().setInput(input).setOutput(output).build();
         }

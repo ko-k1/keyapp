@@ -4,14 +4,14 @@ import android.graphics.RectF;
 
 import dev.kxki.keyapp.ClipboardLogic;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * Pure key-arrangement builder: turns keyboard modes and pixel metrics into
- * hit-testable key rects. The view computes metrics (needs density) and keeps
- * the resulting list for drawing and touch handling.
+ * Hit-testable key model plus the facade that turns a mode and pixel metrics
+ * into placed keys. Panels describe rows declaratively
+ * ({@link dev.kxki.keyapp.layout.LayoutRegistry}); {@link KeyPlacer} owns the
+ * geometry, including split mode.
  */
 public final class KeyLayout {
     private KeyLayout() {}
@@ -23,20 +23,34 @@ public final class KeyLayout {
         public final float bottom;
         public final String label;
         public final String value;
+        private RectF rect;
 
         public Key(float left, float top, float right, float bottom, String label, String value) {
             this.left = left;
             this.top = top;
             this.right = right;
             this.bottom = bottom;
-            this.label = label;
-            this.value = value;
+            this.label = label == null ? "" : label;
+            this.value = value == null ? "" : value;
         }
 
-        /** Android rect for drawing and hit-testing; plain fields keep layout unit-testable. */
+        /**
+         * Cached rect for drawing; callers must not mutate it. Created lazily so
+         * the layout model stays usable in plain JVM tests.
+         */
         public RectF rect() {
-            return new RectF(left, top, right, bottom);
+            if (rect == null) rect = new RectF(left, top, right, bottom);
+            return rect;
         }
+
+        /** Keys without a value are visual fillers: no press state, haptics or action. */
+        public boolean isInert() {
+            return value.isEmpty();
+        }
+
+        public float centerX() { return (left + right) / 2f; }
+        public float centerY() { return (top + bottom) / 2f; }
+        public float width() { return right - left; }
 
         /** Value comparison without allocating rects (hot path: pressed-key highlight). */
         public boolean sameBounds(Key other) {
@@ -47,14 +61,12 @@ public final class KeyLayout {
 
     /** All inputs {@link #build} needs; metrics are in px. */
     public static final class Input {
-        public boolean japanese;
-        public boolean symbols;
-        public boolean numberMode;
-        public boolean clipboard;
-        public boolean shifted;
+        public KeyboardMode mode = KeyboardMode.initial();
         public List<String> clipboardHistory = Collections.emptyList();
         public int clipboardScroll;
         public int visibleClipboardRows = ClipboardLogic.VISIBLE_ROWS;
+        /** Label of the enter key; reflects the editor action (search, send...). */
+        public String enterLabel = "";
         public float leftPx;
         public float topPx;
         public float widthPx;
@@ -62,49 +74,19 @@ public final class KeyLayout {
         public float pitchPx;
         public float gapPx;
         public float marginPx;
+        /** Split the panel into left/right halves (rows that support it). */
+        public boolean split;
+        /** Empty space between the halves in split mode. */
+        public float splitGapPx;
     }
 
     public static List<Key> build(Input in) {
-        return dev.kxki.keyapp.layout.LayoutRegistry.build(in);
-    }
-
-    public static void addRow(List<Key> keys, Input in, String[] labels, String[] values) {
-        addRow(keys, in, 0, labels, values);
-    }
-
-    public static void addRow(List<Key> keys, Input in, int row, String[] labels, String[] values) {
-        float top = in.topPx + in.pitchPx * row;
-        float x = in.leftPx + in.marginPx;
-        float keyWidth = (in.widthPx - in.marginPx * 2 - in.gapPx * (labels.length - 1)) / labels.length;
-        for (int i = 0; i < labels.length; i++) {
-            keys.add(new Key(x, top, x + keyWidth, top + in.keyHeightPx, labels[i], values[i]));
-            x += keyWidth + in.gapPx;
-        }
-    }
-
-    public static void addSpaceRow(List<Key> keys, Input in, int row, String[] leftLabels,
-            String[] leftValues, String centerLabel, String centerValue,
-            String[] rightLabels, String[] rightValues) {
-        float top = in.topPx + in.pitchPx * row;
-        float gap = in.gapPx;
-        float keyWidth = (in.widthPx - in.marginPx * 2 - gap * (leftLabels.length + rightLabels.length))
-                / (leftLabels.length + rightLabels.length + 4);
-        float x = in.leftPx + in.marginPx;
-        for (int i = 0; i < leftLabels.length; i++) {
-            keys.add(new Key(x, top, x + keyWidth, top + in.keyHeightPx, leftLabels[i], leftValues[i]));
-            x += keyWidth + gap;
-        }
-        keys.add(new Key(x, top, x + keyWidth * 4, top + in.keyHeightPx, centerLabel, centerValue));
-        x += keyWidth * 4 + gap;
-        for (int i = 0; i < rightLabels.length; i++) {
-            keys.add(new Key(x, top, x + keyWidth, top + in.keyHeightPx, rightLabels[i], rightValues[i]));
-            x += keyWidth + gap;
-        }
+        return KeyPlacer.place(dev.kxki.keyapp.layout.LayoutRegistry.rows(in), in);
     }
 
     /**
      * Nearest-key hit test with slop. Returns the key index, or -1 when the
-     * touch is outside the key grid.
+     * touch is outside the key grid or in an empty area such as the split gap.
      */
     public static int hitTest(
             List<Key> keys, float x, float y, float horizontalSlopPx, float verticalSlopPx) {
@@ -136,11 +118,5 @@ public final class KeyLayout {
             }
         }
         return best;
-    }
-
-    public static String[] split(String text) {
-        String[] values = new String[text.length()];
-        for (int i = 0; i < text.length(); i++) values[i] = String.valueOf(text.charAt(i));
-        return values;
     }
 }

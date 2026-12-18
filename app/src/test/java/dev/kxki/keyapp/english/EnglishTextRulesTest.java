@@ -30,6 +30,23 @@ public final class EnglishTextRulesTest {
         assertFalse(EnglishTextRules.isDoubleSpace(1000, 500, ""));
     }
 
+    @Test public void autoCapsNeedsSpaceAfterSentenceEnd() {
+        assertFalse(EnglishTextRules.shouldAutoCapitalize("www."));
+        assertFalse(EnglishTextRules.shouldAutoCapitalize("e.g."));
+        assertFalse(EnglishTextRules.shouldAutoCapitalize("Wait!"));
+        assertTrue(EnglishTextRules.shouldAutoCapitalize("He said \"stop.\" "));
+        assertTrue(EnglishTextRules.shouldAutoCapitalize("(Done!) "));
+        assertFalse(EnglishTextRules.shouldAutoCapitalize("(see above) "));
+    }
+
+    @Test public void doubleSpaceOnlyAfterWords() {
+        assertFalse(EnglishTextRules.isDoubleSpace(1000, 500, " "));
+        assertFalse(EnglishTextRules.isDoubleSpace(1000, 500, "hello, "));
+        assertFalse(EnglishTextRules.isDoubleSpace(1000, 500, "line\n "));
+        assertTrue(EnglishTextRules.isDoubleSpace(1000, 500, "route 66 "));
+        assertTrue(EnglishTextRules.isDoubleSpace(1000, 500, "(aside) "));
+    }
+
     @Test public void longPressCoversTopRowDigits() {
         assertEquals("1", EnglishTextRules.longPressAlt("q"));
         assertEquals("1", EnglishTextRules.longPressAlt("Q"));

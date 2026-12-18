@@ -1,0 +1,236 @@
+# KeyApp: Issue Register & Improvement Roadmap
+
+> Status: working roadmap — Phase 0 baseline green on 2026-10-12 (86 unit tests, `assembleDebug`, `verify-source-archive.sh`, `lintDebug`).  
+> KAI-01/KAI-02/KAI-03 implemented with regression tests; KAI-05/KAI-06/KAI-08/KAI-09/KAI-10 have unit/instrumentation scaffolding. KAI-04 still needs a live-Mozc lifecycle check; KAI-06/KAI-07 still need emulator + physical-device runs.
+
+## Goals
+
+1. Make text entry reliable before expanding features.
+2. Preserve Mozc as the conversion engine; introduce custom ranking only when measurements justify it.
+3. Keep offline operation and privacy behavior explicit and testable.
+4. Turn current unit-test coverage into end-to-end confidence for real Android editors and devices.
+5. Avoid large rewrites where a focused state-model or test improvement is sufficient.
+
+## Issue register
+
+Priority meanings:
+- **P0** — data loss, privacy leak, or release-blocking failure confirmed.
+- **P1** — high-impact correctness risk; investigate before adding features.
+- **P2** — important reliability, usability, or maintainability improvement.
+- **P3** — enhancement that can wait until core behavior is stable.
+
+No P0 issue is confirmed by this static review.
+
+### KAI-01 — Separate visible preedit coordinates from reading coordinates
+
+- **Priority:** P1
+- **Status:** Resolved (2026-10-12: visible vs reading cursors split, segment-boundary mapping, regression tests in `CompositionCoordinateTest`)
+- **Area:** `JapaneseImeController.java` (`project`, `kana`, `modifyKana`, `moveCursor`, `backspace`)
+- **Observation:** `project()` builds a visible preedit string from segment values and a reading string from segment keys (falling back to values). It stores the reading in `rawKana`, but derives `preeditLength` from the visible string and clamps Mozc's cursor against that length. Later editing paths use `preeditCursor` to index `rawKana`.
+- **Risk:** When visible text and reading have different code-point lengths, cursor movement, insertion, deletion, or kana modification may target the wrong position. This is a plausible state-model mismatch, not yet a reproduced defect.
+- **Plan:**
+  1. Document the exact meaning and coordinate unit of Mozc's preedit cursor.
+  2. Introduce distinct fields/types for visible-preedit cursor and reading-edit cursor if the protocol requires both.
+  3. Define how segment boundaries map visible text positions to reading positions.
+  4. Add regression tests using multi-segment conversion where visible and reading lengths differ.
+- **Acceptance criteria:** Cursor movement, insertion, backspace, kana modification, candidate navigation, and commit/cancel behave correctly in the middle and at both ends of mixed kana/kanji preedit. No operation indexes a string using a cursor expressed in a different coordinate space.
+
+### KAI-02 — Make Mozc session creation and recovery explicit
+
+- **Priority:** P1
+- **Status:** Resolved (2026-10-12: `TURN_ON_IME` result checked, fresh-session `UPDATE_COMPOSITION` restore, backspace-on-dead-session repair, tests in `SessionRecoveryTest`)
+- **Area:** `ime/SessionManager.java`, `JapaneseImeController.java`, `MozcEngine.java`
+- **Observation:** `ensureSession()` creates a session and sends `TURN_ON_IME`, but the return value/result of that command is not explicitly checked before returning based on transport availability. `project()` invalidates a session after a failed or unsuccessful command. Some input paths then retry after `ensureSession()`.
+- **Risk:** If a session is recreated while `rawKana` already contains text, the new Mozc session may not share that composition state. Depending on the failure path, a subsequent command could replace the visible composition, diverge from it, or drop input. This needs a targeted fake-transport test and runtime verification.
+- **Plan:**
+  1. Specify a small session lifecycle state machine: unavailable, opening, active, invalidated.
+  2. Validate the `CREATE_SESSION` and `TURN_ON_IME` results consistently.
+  3. Decide whether recovery restores composition from the current reading or intentionally falls back to kana-only mode.
+  4. Ensure a failed command does not silently imply that Mozc and the displayed composition remain synchronized.
+- **Acceptance criteria:** Injected failures during create, turn-on, key input, conversion, and reset never silently lose already-entered text. Recovery either restores a consistent composition or preserves the text in the documented kana-only fallback. Tests assert both editor output and session state.
+
+### KAI-03 — Define a single source of truth for composition state
+
+- **Priority:** P1
+- **Status:** Resolved (2026-10-12: `clearComposition`/`setFallbackVisible` helpers, documented invariants, transition tests in `CompositionTransitionTest`)
+- **Area:** `JapaneseImeController.java`
+- **Observation:** Composition state is spread across `rawKana`, `preeditLength`, `preeditCursor`, `candidates`, and the current Mozc session. Several paths update these fields individually.
+- **Risk:** Future fixes can update only part of the state, leaving candidate focus, editor composing text, or cursor values stale.
+- **Plan:**
+  1. Document invariants for each field and state transition.
+  2. Add internal assertions/helpers for clearing, setting, and projecting composition state.
+  3. Consolidate repeated reset sequences only after tests describe current behavior.
+  4. Consider a dedicated immutable composition-state model if it simplifies transitions without adding unnecessary indirection.
+- **Acceptance criteria:** Every transition (begin, mode switch, insert, modify, backspace, cursor move, candidate select, commit, cancel, editor change, session failure) has tests for text, cursor, candidates, and session state.
+
+### KAI-04 — Verify learning-clear behavior against live Mozc state
+
+- **Priority:** P2
+- **Status:** Investigate (unchanged: needs live-Mozc clear-while-active test; failure surfacing kept honest in settings UI)
+- **Area:** `MozcEngine.clearLearning()`, `SettingsActivity.java`, JNI lifecycle
+- **Observation:** The settings action calls a static helper that constructs a new `MozcEngine` and invokes global clear-history/prediction/sync commands. The JNI wrapper uses a static lock, while engine initialization state is instance-local.
+- **Risk:** Whether a second engine initialization and global clear commands interact safely with an active IME session depends on Mozc's native lifecycle and data persistence behavior; source inspection alone cannot establish a defect.
+- **Plan:**
+  1. Verify Mozc's initialization and global-command requirements for the pinned revision.
+  2. Test clearing while the IME is active, then continue typing and converting.
+  3. Confirm that the UI reports success only when every required command succeeds.
+  4. If needed, route clear operations through a single lifecycle owner or restart sessions in a controlled way.
+- **Acceptance criteria:** After clearing, old learned suggestions no longer appear where expected; the IME remains usable; failures are surfaced honestly; no stale or partially initialized engine state is used.
+
+### KAI-05 — Prove privacy-mode boundaries, including user dictionary and clipboard
+
+- **Priority:** P1
+- **Status:** Verify (2026-10-12: pure `isSensitive(inputType, imeOptions)` overload, `PrivacyBoundaryTest` for editor types/clipboard/user-dict/manifest, manifest has no network permission)
+- **Area:** `JapaneseImeController.java`, `SessionManager.java`, `ClipboardCaptureController.java`, `SettingsActivity.java`
+- **Observation:** Mozc requests receive the private-mode flag and user-dictionary matches are suppressed in private mode. The README also claims automatic private mode for sensitive fields and no network permission.
+- **Risk:** These controls need end-to-end verification across field changes, manual toggles, clipboard UI, and any persisted learning or history. A privacy setting is only as reliable as all data paths it covers.
+- **Plan:**
+  1. Enumerate which editor input types automatically enable private mode and when that state resets.
+  2. Test switching from a sensitive field to a normal field and back, including IME restart.
+  3. Verify user dictionary suggestions are absent in private mode and are restored afterward.
+  4. Verify clipboard capture/paste behavior and confirm that no clipboard content is persisted unintentionally.
+  5. Add a build/manifest check that guards the no-network-permission requirement.
+- **Acceptance criteria:** No private-mode user-dictionary suggestions or unintended app-managed history are exposed; Mozc receives the intended privacy request; state transitions are deterministic; the manifest contains no network permission unless the product policy changes explicitly.
+
+### KAI-06 — Add Android editor integration tests
+
+- **Priority:** P1
+- **Status:** In progress (2026-10-12: unit layer `InputConnectionOpsTest` + instrumentation scaffold `EditorIntegrationTest` with real `BaseInputConnection`; still needs emulator/device matrix incl. password/number fields)
+- **Area:** `app/src/androidTest`, `KeyAppImeService.java`, `ime/InputConnectionOps.java`
+- **Observation:** The project has useful unit tests and Android touch tests, but unit tests with fake transports cannot prove behavior against real `InputConnection` implementations in third-party editors.
+- **Plan:** Add a minimal test editor and exercise text entry, composing regions, cursor movement, delete-surrounding-text, selection, editor action, field changes, and IME restart. Include representative single-line, multi-line, password, and number fields.
+- **Acceptance criteria:** Integration tests verify the actual text and selection in the editor, not only callbacks emitted by the controller. Critical paths pass on at least one emulator and one physical Android device before release.
+
+### KAI-07 — Build a repeatable real-device input-quality checklist
+
+- **Priority:** P2
+- **Status:** In progress (2026-10-12: repeatable checklist added at `docs/device-checklist.md`; latency/error baselines still to be recorded on hardware)
+- **Area:** `KeyboardView.java`, `kana/FlickMap.java`, `kana/KanaTable.java`, `KeyboardViewTouchTest.java`
+- **Observation:** Existing pure logic tests and touch tests cover important behavior, but do not quantify real-world typing accuracy or perceived latency across devices.
+- **Plan:** Record device/OS/screen scale, keyboard height, tap-vs-flick boundary behavior, diagonal flicks, pointer cancellation, rapid input, candidate scrolling, and rotation/resizing. Capture a short baseline task set rather than relying on subjective impressions alone.
+- **Acceptance criteria:** No known touch-state stuck conditions; cancel/pointer-up paths reset state; regression checklist is reproducible and records device/build details. Establish latency and error-rate baselines before optimization.
+
+### KAI-08 — Establish candidate-quality baselines before custom ranking
+
+- **Priority:** P2
+- **Status:** In progress (2026-10-12: fixed merge-order corpus in `CandidateBaselineTest`; live Mozc top-1/top-5 measurement still required; no reranker added per non-goals)
+- **Area:** `ime/CandidateReader.java`, `JapaneseImeController.displayedCandidates()`, user dictionary
+- **Observation:** Mozc candidate order is preserved, while local user-dictionary matches are merged ahead of Mozc candidates. The current merge does not appear to use a measured per-user selection-frequency ranking.
+- **Risk:** Adding a custom ranker before measuring the baseline could degrade Mozc's ranking and make results less predictable.
+- **Plan:**
+  1. Create a small fixed Japanese typing corpus with expected readings and representative contexts.
+  2. Record top-1/top-5 candidate quality, correction count, and latency for the bundled Mozc version.
+  3. Measure user-dictionary collision cases and candidate ordering.
+  4. Only then prototype a bounded reranker, with a feature flag or easy rollback.
+- **Acceptance criteria:** A ranking change has a before/after evaluation set, does not regress core cases beyond an agreed threshold, respects privacy mode, and can be disabled independently.
+
+### KAI-09 — Make build and release verification reproducible
+
+- **Priority:** P2
+- **Status:** In progress (2026-10-12: `.github/workflows/keyapp-ci.yml` runs unit tests + debug build + archive verification; local baseline recorded; Mozc prebuilt refresh still manual)
+- **Area:** Gradle scripts, Mozc prebuilts, source archive scripts
+- **Observation:** The repository documents `testDebugUnitTest assembleDebug`, pins Mozc, and provides scripts to sync/verify the source archive and refresh Mozc prebuilts.
+- **Plan:** Ensure a clean environment can build the app and run tests; verify source archive freshness; verify bundled native/data versions; record artifact hashes and target ABI coverage in release notes. Add CI if a suitable runner can build the Android and Mozc assets reproducibly.
+- **Acceptance criteria:** A clean build has a documented command and result; tests and archive verification run in CI or a release checklist; the APK's Mozc revision/data version and supported ABIs are known and checked.
+
+### KAI-10 — Improve fallback-mode observability without leaking typed text
+
+- **Priority:** P3
+- **Status:** Verify (2026-12-18: the `Kana only · Mozc unavailable` notice was effectively never drawn — the bar only rendered with candidates. The bar is now always present and shows the notice on the kana panel when Mozc is down; diagnostics carry no typed/clipboard content)
+- **Area:** `ImeState`, `SessionManager`, settings/diagnostics
+- **Observation:** The engine exposes availability/error state and has a safe kana-only path when Mozc is unavailable.
+- **Plan:** Show a clear, non-intrusive status when conversion is unavailable and provide a diagnostics summary containing engine/data status and error category, but never log entered text, candidate contents, clipboard contents, or sensitive editor values.
+- **Acceptance criteria:** Users can distinguish kana-only fallback from normal conversion; diagnostic output is useful without collecting typed content.
+
+### KAI-11 — 2026-12-18 refactor and defect sweep (record of changed behavior)
+
+- **Status:** Implemented; unit tests green (118), `assembleDebug` and androidTest compilation pass. Device run still required (see `docs/device-checklist.md`).
+- **Structure:** `KeyboardView` now renders from one `KeyboardMode`; candidate bar (`CandidateBar`), haptics (`Haptics`), fades (`KeyFadeTracker`), resize (`ResizeGeometry`) and theme colors (`KeyboardTheme`) are separate classes. Panels are declarative rows (`layout/RowSpec`, `KeySpec`) placed by the pure `KeyPlacer`. Prefs produce a `KeyboardSettings` value and no longer import the view. `KeyboardView.Candidate`/`CandidateStrip.Item` duplicates were replaced by `ImeCandidate`.
+- **Split keyboard:** Settings → Layout → Split keyboard: Off (default) / Wide screens only (≥ 600 dp keyboard) / Always, plus the gap between halves (5–40 % of the width). QWERTY/symbols split 5|5 with stagger and a space bar per thumb; 12-key pads keep the kana/digit grid on the left and move both function columns to the right half. Clipboard rows never split.
+- **Defects fixed:**
+  - Backspace: release after auto-repeat deleted one extra character; drifting during repeat then released as a *range* delete (left = whole field). Range flicks now need 32 dp.
+  - Auto-caps one-shot shift made `123` open the second symbols page.
+  - Expanded candidate list grew the IME window by 116 dp (clipped in landscape, app re-layout); it now overlays the keys and closes on selection or new candidates.
+  - Privacy badge was only visible/tappable while candidates showed (never in password fields); user-dictionary candidates were invisible without Mozc.
+  - Every field reset to English: the panel now follows the field (number/phone/date → number pad, email/URL/password → English, prose → last language used). Same-field restarts keep the panel.
+  - Tapping outside the composition left Mozc composing stale text that merged with the next kana (`onUpdateSelection` guard + `TextEngine.resetComposition()`).
+  - Space with only post-commit suggestions sent SPACE to Mozc (full-width space); backspace in that state was swallowed.
+  - Landscape fullscreen extract mode covered the app; disabled.
+  - Enter ignored the editor action label (search/send/next/done…); labels now shrink/ellipsize to fit (clipboard rows overflowed).
+  - Auto-caps fired right after "." without a space (`www.`, `e.g.`); double-space turned a leading space or ", " into a period. Both helpers are off in URL/email/password fields.
+  - Katakana user-dictionary readings never matched (stored readings are now hiragana-normalized; duplicates rejected with "Already registered").
+  - Range delete left a selection behind; mid-composition caret used `getTextBeforeCursor(MAX)` per keystroke (API 31+ now reads the absolute offset).
+  - Mozc native init re-ran in the same process (settings "clear learning"); the 19 MB data file was re-hashed on every start (now a verified stamp) and interrupted copies leaked temp files.
+  - Double-tap shift caps lock (documented, never implemented); inert filler keys highlighted and vibrated; keys were rebuilt on every touch event and frame.
+  - `gradle.properties` hardcoded a local aapt2 path, which breaks CI and every other machine; `build-termux-proot.sh` now detects a native aapt2 on aarch64.
+
+## Roadmap sequence
+
+### Phase 0 — Establish a trustworthy baseline
+
+- [x] Run `./gradlew testDebugUnitTest` in a working Android SDK environment (86 tests green).
+- [x] Run `./gradlew assembleDebug` and record supported ABIs (debug: arm64-v8a + x86_64; release: arm64-v8a; Mozc `libmozc.so` + `mozc.data` bundled).
+- [x] Run `scripts/verify-source-archive.sh` (passes on the committed index).
+- [ ] Record current unit/instrumentation test results and device used.
+- [ ] Confirm whether each Investigate item reproduces before changing implementation.
+
+**Exit gate:** The baseline build is reproducible and suspected defects have a minimal failing test or are explicitly ruled out.
+
+### Phase 1 — Composition correctness and recovery
+
+- [ ] Resolve KAI-01 (preedit coordinate mapping).
+- [ ] Resolve KAI-02 (session creation/recovery contract).
+- [ ] Implement KAI-03 invariants and transition regression tests.
+- [ ] Test commit, cancel, backspace, cursor editing, mode switch, and editor restart under injected transport failures.
+
+**Exit gate:** No silent loss or mismatch between editor text, visible composition, reading state, and cursor in the covered scenarios.
+
+### Phase 2 — Privacy and editor integration
+
+- [ ] Complete KAI-05 privacy-path audit.
+- [ ] Add KAI-06 test editor and real `InputConnection` tests.
+- [ ] Verify sensitive-field transitions and clipboard behavior.
+- [ ] Check manifest permissions and offline behavior.
+
+**Exit gate:** Critical editor and privacy flows are tested end-to-end.
+
+### Phase 3 — Physical-device usability and performance
+
+- [ ] Complete KAI-07 device checklist.
+- [ ] Establish typing-accuracy and latency baselines.
+- [ ] Fix measured touch, candidate-strip, resize, or startup bottlenecks.
+- [ ] Avoid speculative animation/UI work until core input metrics are known.
+
+**Exit gate:** Repeatable device test results exist and major usability defects are triaged.
+
+### Phase 4 — Conversion quality and release engineering
+
+- [ ] Resolve KAI-04 learning-clear lifecycle behavior.
+- [ ] Complete KAI-08 candidate-quality baseline.
+- [ ] Decide whether custom ranking has enough evidence to justify implementation.
+- [ ] Complete KAI-09 build/release checks.
+- [ ] Add KAI-10 diagnostics if fallback confusion is observed.
+
+**Exit gate:** Ranking changes are evidence-backed, privacy remains intact, and release artifacts are reproducible.
+
+## Definition of done for an issue
+
+An issue is not complete merely because the code compiles. Each issue should include:
+
+1. A reproducible scenario or an explicit statement that the suspected defect was ruled out.
+2. A regression test at the lowest appropriate layer, plus integration coverage when the Android framework or native Mozc behavior is involved.
+3. Verification that fallback mode still works when Mozc is unavailable.
+4. A privacy check if the change touches typed text, candidates, clipboard, or persistence.
+5. A short note describing changed behavior and any remaining limitation.
+
+## Explicit non-goals for the first roadmap cycle
+
+- Do not replace Mozc's conversion engine.
+- Do not implement a custom ranking model before collecting baseline data.
+- Do not add network features or runtime model/data downloads.
+- Do not undertake a broad UI redesign while composition correctness remains unverified.
+- Do not label a code-path risk as a confirmed bug until a test or reproducible observation supports it.
+
+## Review note
+
+This roadmap is based on static inspection of the source archive, not a successful build, executed test suite, emulator run, or physical-device session. Priorities should be updated when runtime evidence is available.

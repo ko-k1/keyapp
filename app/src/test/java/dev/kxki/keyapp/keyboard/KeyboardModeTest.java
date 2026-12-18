@@ -13,6 +13,7 @@ public final class KeyboardModeTest {
         assertFalse(mode.symbols);
         assertFalse(mode.clipboard);
         assertFalse(mode.isFlickEntry());
+        assertTrue(mode.isEnglishPanel());
     }
 
     @Test public void flickOnlyOnKanaPanel() {
@@ -28,11 +29,45 @@ public final class KeyboardModeTest {
         KeyboardMode toggled = mode.toggledShift();
         assertFalse(toggled.shifted);
         KeyboardMode locked = KeyboardMode.initial().withShift(true, true);
-        assertTrue(locked.toggledShift().shifted == false);
+        assertFalse(locked.toggledShift().shifted);
+    }
+
+    @Test public void oneShotShiftReleasesAfterCharacterButLockStays() {
+        assertFalse(KeyboardMode.initial().withShift(true, false).afterCharacter().shifted);
+        assertTrue(KeyboardMode.initial().withShift(true, true).afterCharacter().shiftLocked);
     }
 
     @Test public void resetForInputClearsPanels() {
         KeyboardMode mode = new KeyboardMode(true, true, true, true, true, true).resetForInput();
         assertEquals(KeyboardMode.initial(), mode);
+    }
+
+    @Test public void symbolKeyNeverOpensShiftedPageFromAutoCaps() {
+        KeyboardMode autoCapped = KeyboardMode.english().withShift(true, false);
+        KeyboardMode symbols = autoCapped.onPanelKey("#sym");
+        assertTrue(symbols.symbols);
+        assertFalse(symbols.shifted);
+    }
+
+    @Test public void panelKeysSwitchLanguage() {
+        assertTrue(KeyboardMode.english().onPanelKey("#jp").isFlickEntry());
+        assertTrue(KeyboardMode.japaneseKana().onPanelKey("#en").isEnglishPanel());
+        KeyboardMode numbers = KeyboardMode.japaneseKana().onPanelKey("#num");
+        assertTrue(numbers.japanese && numbers.numberMode);
+        assertTrue(numbers.onPanelKey("#jp").isFlickEntry());
+        assertTrue(KeyboardMode.symbolPanel().onPanelKey("#abc").isEnglishPanel());
+    }
+
+    @Test public void clipboardKeyTogglesOverCurrentPanel() {
+        KeyboardMode clip = KeyboardMode.japaneseKana().onPanelKey("#clip");
+        assertTrue(clip.clipboard);
+        assertTrue(clip.japanese);
+        assertTrue(clip.onPanelKey("#clip").isFlickEntry());
+    }
+
+    @Test public void panelKeyDetection() {
+        assertTrue(KeyboardMode.isPanelKey("#sym"));
+        assertFalse(KeyboardMode.isPanelKey("#del"));
+        assertFalse(KeyboardMode.isPanelKey("a"));
     }
 }

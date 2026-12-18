@@ -120,10 +120,10 @@ public final class KeyFadeTracker {
      */
     public float progressFor(float left, float top, float right, float bottom, long nowMs) {
         if (entries.isEmpty() || durationMs <= 0) return 1f;
-        int size = entries.size();
-        Entry[] array = entries.toArray(new Entry[0]);
-        for (int i = size - 1; i >= 0; i--) {
-            Entry entry = array[i];
+        // Called per key per frame while fading: iterate without copying.
+        java.util.Iterator<Entry> newestFirst = entries.descendingIterator();
+        while (newestFirst.hasNext()) {
+            Entry entry = newestFirst.next();
             if (entry.left == left && entry.top == top
                     && entry.right == right && entry.bottom == bottom) {
                 float progress = (float) (nowMs - entry.startMs) / durationMs;

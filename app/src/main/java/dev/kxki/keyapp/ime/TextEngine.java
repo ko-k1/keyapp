@@ -39,6 +39,13 @@ public interface TextEngine extends AutoCloseable {
 
     void abandon();
 
+    /**
+     * Drops the composition without touching the editor: the user moved the
+     * cursor out of it, so the editor already owns that text. Returns the new
+     * token; callbacks still queued under the old one are discarded.
+     */
+    long resetComposition();
+
     /** Current kana composition reading, or empty when not composing Japanese. */
     String composingReading();
 

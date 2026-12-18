@@ -1,10 +1,12 @@
 package dev.kxki.keyapp.ime;
 
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.SurroundingText;
 
 import dev.kxki.keyapp.keyboard.DeleteRange;
 
@@ -15,26 +17,63 @@ public final class InputConnectionOps {
     /** Sets composing text and restores the in-preedit cursor reported by the engine. */
     public static void setComposingText(InputConnection connection, String text, int cursor) {
         connection.beginBatchEdit();
-        connection.setComposingText(text, 1);
-        if (cursor < text.codePointCount(0, text.length())) {
-            CharSequence before = connection.getTextBeforeCursor(Integer.MAX_VALUE, 0);
-            if (before != null) {
-                int trailing = text.length() - text.offsetByCodePoints(0, cursor);
-                int position = before.length() - trailing;
-                if (position >= 0) connection.setSelection(position, position);
+        try {
+            connection.setComposingText(text, 1);
+            if (cursor < text.codePointCount(0, text.length())) {
+                int end = absoluteCursor(connection);
+                if (end >= 0) {
+                    int trailing = text.length() - text.offsetByCodePoints(0, cursor);
+                    int position = end - trailing;
+                    if (position >= 0) connection.setSelection(position, position);
+                }
             }
+        } finally {
+            connection.endBatchEdit();
         }
-        connection.endBatchEdit();
     }
 
-    /** Deletes editor text around the cursor for a backspace-flick range. */
+    /**
+     * Absolute caret offset, or -1 when unknown. API 31+ asks for zero
+     * characters of surrounding text and reads its absolute offset, instead of
+     * copying the whole document before the cursor on every keystroke.
+     */
+    static int absoluteCursor(InputConnection connection) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                SurroundingText surrounding = connection.getSurroundingText(0, 0, 0);
+                if (surrounding != null && surrounding.getOffset() >= 0) {
+                    return surrounding.getOffset() + surrounding.getSelectionEnd();
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to counting the text before the cursor.
+            }
+        }
+        CharSequence before = connection.getTextBeforeCursor(Integer.MAX_VALUE, 0);
+        return before == null ? -1 : before.length();
+    }
+
+    /**
+     * Deletes editor text around the cursor for a backspace-flick range. A
+     * selection is part of the range too: deleteSurroundingText alone would
+     * leave it behind.
+     */
     public static void deleteRange(InputConnection connection, DeleteRange range) {
-        CharSequence before = range == DeleteRange.TO_END
-                ? null : connection.getTextBeforeCursor(Integer.MAX_VALUE, 0);
-        CharSequence after = range == DeleteRange.TO_START
-                ? null : connection.getTextAfterCursor(Integer.MAX_VALUE, 0);
-        connection.deleteSurroundingText(
-                before == null ? 0 : before.length(), after == null ? 0 : after.length());
+        connection.beginBatchEdit();
+        try {
+            CharSequence selected = connection.getSelectedText(0);
+            if (selected != null && selected.length() > 0) connection.commitText("", 1);
+            CharSequence before = range == DeleteRange.TO_END
+                    ? null : connection.getTextBeforeCursor(Integer.MAX_VALUE, 0);
+            CharSequence after = range == DeleteRange.TO_START
+                    ? null : connection.getTextAfterCursor(Integer.MAX_VALUE, 0);
+            int beforeLength = before == null ? 0 : before.length();
+            int afterLength = after == null ? 0 : after.length();
+            if (beforeLength > 0 || afterLength > 0) {
+                connection.deleteSurroundingText(beforeLength, afterLength);
+            }
+        } finally {
+            connection.endBatchEdit();
+        }
     }
 
     public static void sendCursorKeys(

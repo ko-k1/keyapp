@@ -16,6 +16,13 @@ public final class KanaTableTest {
         assertEquals("ん", KanaTable.transformLast("ん"));
     }
 
+    @Test public void kaAndKeCyclesSkipSmallKana() {
+        assertEquals("が", KanaTable.transformLast("か"));
+        assertEquals("か", KanaTable.transformLast("が"));
+        assertEquals("げ", KanaTable.transformLast("け"));
+        assertEquals("け", KanaTable.transformLast("げ"));
+    }
+
     @Test public void insertAndRemoveRespectCodePoints() {
         assertEquals("かさな", KanaTable.insertCodePoints("かな", 1, "さ"));
         assertEquals("さかな", KanaTable.insertCodePoints("かな", 0, "さ"));
@@ -24,7 +31,7 @@ public final class KanaTableTest {
     }
 
     @Test public void transformBeforeCursorOnlyEditsLeftSide() {
-        assertEquals("ゕな", KanaTable.transformBeforeCursor("かな", 1));
+        assertEquals("がな", KanaTable.transformBeforeCursor("かな", 1));
         assertEquals("かざな", KanaTable.transformBeforeCursor("かさな", 2));
     }
 

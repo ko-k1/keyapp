@@ -4,9 +4,13 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 
-import dev.kxki.keyapp.KeyboardView;
+import dev.kxki.keyapp.keyboard.KeyboardSettings;
+import dev.kxki.keyapp.keyboard.SplitMode;
 
-/** SharedPreferences access for keyboard style, preview, privacy and frame. */
+/**
+ * SharedPreferences access for keyboard style, preview, privacy and frame.
+ * Produces plain values ({@link KeyboardSettings}); it never depends on views.
+ */
 public final class KeyboardPrefsRepository {
     private static final String HEIGHT = "keyboard_height_";
     private static final String WIDTH = "keyboard_width_";
@@ -115,13 +119,51 @@ public final class KeyboardPrefsRepository {
         }
     };
 
-    public static void applyTo(SharedPreferences preferences, KeyboardView keyboard) {
-        keyboard.setKeyStyle(
-                keyGap(preferences, KeyboardView.DEFAULT_KEY_GAP_DP),
-                keyRadius(preferences, KeyboardView.DEFAULT_KEY_RADIUS_DP));
-        keyboard.setFlickPreviewEnabled(flickPreview(preferences, true));
-        keyboard.setKeyFadeEnabled(keyFadeEnabled(preferences, true));
-        keyboard.setHapticEnabled(hapticEnabled(preferences, true));
+    public static SplitMode splitMode(SharedPreferences preferences) {
+        return SplitMode.fromPref(preferences.getString(PrefsKeys.SPLIT_MODE, null));
+    }
+
+    public static void setSplitMode(SharedPreferences preferences, SplitMode mode) {
+        preferences.edit().putString(PrefsKeys.SPLIT_MODE, mode.prefValue).apply();
+    }
+
+    public static int splitGapPercent(SharedPreferences preferences) {
+        return SplitMode.clampGapPercent(preferences.getInt(
+                PrefsKeys.SPLIT_GAP_PERCENT, SplitMode.DEFAULT_GAP_PERCENT));
+    }
+
+    public static void setSplitGapPercent(SharedPreferences preferences, int percent) {
+        preferences.edit().putInt(PrefsKeys.SPLIT_GAP_PERCENT,
+                SplitMode.clampGapPercent(percent)).apply();
+    }
+
+    public static final IntSetting SPLIT_GAP_SETTING = new IntSetting() {
+        @Override public int get(SharedPreferences preferences, int defValue) {
+            return splitGapPercent(preferences);
+        }
+        @Override public void set(SharedPreferences preferences, int value) {
+            setSplitGapPercent(preferences, value);
+        }
+    };
+
+    public static boolean lastJapanese(SharedPreferences preferences) {
+        return preferences.getBoolean(PrefsKeys.LAST_JAPANESE, false);
+    }
+
+    public static void setLastJapanese(SharedPreferences preferences, boolean japanese) {
+        if (lastJapanese(preferences) == japanese) return;
+        preferences.edit().putBoolean(PrefsKeys.LAST_JAPANESE, japanese).apply();
+    }
+
+    public static KeyboardSettings loadSettings(SharedPreferences preferences) {
+        return new KeyboardSettings(
+                keyGap(preferences, KeyboardSettings.DEFAULT_KEY_GAP_DP),
+                keyRadius(preferences, KeyboardSettings.DEFAULT_KEY_RADIUS_DP),
+                flickPreview(preferences, true),
+                keyFadeEnabled(preferences, true),
+                hapticEnabled(preferences, true),
+                splitMode(preferences),
+                splitGapPercent(preferences));
     }
 
     public static int loadHeight(Context context, int defValue) {

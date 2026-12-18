@@ -1,0 +1,53 @@
+package dev.kxki.keyapp.keyboard;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public final class EditorProfileTest {
+    private static final int TEXT = 0x1;
+    private static final int NUMBER = 0x2;
+    private static final int PHONE = 0x3;
+
+    @Test public void classifiesFields() {
+        assertEquals(EditorProfile.Kind.TEXT, EditorProfile.classify(TEXT));
+        assertEquals(EditorProfile.Kind.RAW, EditorProfile.classify(0));
+        assertEquals(EditorProfile.Kind.PASSWORD, EditorProfile.classify(TEXT | 0x80));
+        assertEquals(EditorProfile.Kind.PASSWORD, EditorProfile.classify(TEXT | 0x90));
+        assertEquals(EditorProfile.Kind.PASSWORD, EditorProfile.classify(TEXT | 0xe0));
+        assertEquals(EditorProfile.Kind.PASSWORD, EditorProfile.classify(NUMBER | 0x10));
+        assertEquals(EditorProfile.Kind.EMAIL, EditorProfile.classify(TEXT | 0x20));
+        assertEquals(EditorProfile.Kind.URI, EditorProfile.classify(TEXT | 0x10));
+        assertEquals(EditorProfile.Kind.NUMBER, EditorProfile.classify(NUMBER));
+        assertEquals(EditorProfile.Kind.PHONE, EditorProfile.classify(PHONE));
+    }
+
+    @Test public void initialPanelFollowsFieldType() {
+        assertTrue(EditorProfile.from(NUMBER, 0).initialMode(false).numberMode);
+        assertTrue(EditorProfile.from(PHONE, 0).initialMode(false).numberMode);
+        assertTrue(EditorProfile.from(TEXT | 0x20, 0).initialMode(true).isEnglishPanel());
+        assertTrue(EditorProfile.from(TEXT | 0x80, 0).initialMode(true).isEnglishPanel());
+        assertTrue(EditorProfile.from(TEXT, 0).initialMode(true).isFlickEntry());
+        assertTrue(EditorProfile.from(TEXT, 0).initialMode(false).isEnglishPanel());
+    }
+
+    @Test public void helpersOnlyInProse() {
+        assertTrue(EditorProfile.from(TEXT, 0).allowsAutoCaps());
+        assertFalse(EditorProfile.from(TEXT | 0x20, 0).allowsAutoCaps());
+        assertFalse(EditorProfile.from(TEXT | 0x10, 0).allowsDoubleSpacePeriod());
+        assertFalse(EditorProfile.from(0, 0).allowsAutoCaps());
+        assertTrue(EditorProfile.from(0, 0).remembersLanguage());
+        assertFalse(EditorProfile.from(TEXT | 0x80, 0).remembersLanguage());
+    }
+
+    @Test public void enterLabelFromImeAction() {
+        assertEquals("search", EditorProfile.from(TEXT, 3).enterLabel);
+        assertEquals("send", EditorProfile.from(TEXT, 4).enterLabel);
+        assertEquals("next", EditorProfile.from(TEXT, 5).enterLabel);
+        assertEquals("done", EditorProfile.from(TEXT, 6).enterLabel);
+        assertEquals("", EditorProfile.from(TEXT, 0).enterLabel);
+        assertEquals("", EditorProfile.from(TEXT, 6 | 0x40000000).enterLabel);
+    }
+}

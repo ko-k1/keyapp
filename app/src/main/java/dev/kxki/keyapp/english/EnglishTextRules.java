@@ -26,44 +26,63 @@ public final class EnglishTextRules {
         return codePoint == '.' || codePoint == '?' || codePoint == '!';
     }
 
-    /**
-     * Whether the next Latin letter should be auto-capitalized given the text
-     * before the cursor. True at empty input, after a newline, or after a
-     * sentence ender followed by whitespace.
-     */
-    public static boolean shouldAutoCapitalize(CharSequence beforeCursor) {
-        if (beforeCursor == null || beforeCursor.length() == 0) return true;
-        int end = beforeCursor.length();
-        int index = end - 1;
-        while (index >= 0) {
-            char current = beforeCursor.charAt(index);
-            if (current == ' ' || current == '\t') {
-                index--;
-                continue;
-            }
-            if (current == '\n') return true;
-            return isSentenceEnder(current);
+    /** Closing quotes/brackets that may sit between a sentence ender and the space. */
+    static boolean isCloser(int codePoint) {
+        switch (codePoint) {
+            case '"':
+            case '\'':
+            case ')':
+            case ']':
+            case '}':
+            case '\u2019': // ’
+            case '\u201D': // ”
+                return true;
+            default:
+                return false;
         }
-        // Only whitespace before the cursor: start of the field.
-        return true;
+    }
+
+    private static boolean isHorizontalSpace(char value) {
+        return value == ' ' || value == '\t' || value == '\u00A0';
     }
 
     /**
-     * Whether a second fast space should become a period. Guards triple-space
-     * by refusing when the text already ends with a sentence ender + space or
-     * a doubled space/newline.
+     * Whether the next Latin letter should be auto-capitalized given the text
+     * before the cursor. True at empty input, after a newline, or after a
+     * sentence ender (optionally closed by quotes/brackets) followed by
+     * whitespace. "www." or "e.g." directly before the cursor stays lowercase.
+     */
+    public static boolean shouldAutoCapitalize(CharSequence beforeCursor) {
+        if (beforeCursor == null || beforeCursor.length() == 0) return true;
+        int index = beforeCursor.length() - 1;
+        boolean sawSpace = false;
+        while (index >= 0 && isHorizontalSpace(beforeCursor.charAt(index))) {
+            sawSpace = true;
+            index--;
+        }
+        // Only whitespace before the cursor: start of the field.
+        if (index < 0) return true;
+        if (beforeCursor.charAt(index) == '\n') return true;
+        if (!sawSpace) return false;
+        while (index >= 0 && isCloser(beforeCursor.charAt(index))) index--;
+        return index >= 0 && isSentenceEnder(beforeCursor.charAt(index));
+    }
+
+    /**
+     * Whether a second fast space should become a period: only right after a
+     * word (letter/digit, optionally closed by a quote or bracket). Refuses at
+     * the field start, after punctuation such as "," and after an existing
+     * sentence end, so repeated spaces never stack periods.
      */
     public static boolean isDoubleSpace(
             long nowMs, long lastSpaceMs, CharSequence beforeCursor) {
         if (lastSpaceMs == Long.MIN_VALUE) return false;
         if (nowMs - lastSpaceMs > DOUBLE_SPACE_TIMEOUT_MS) return false;
-        if (beforeCursor == null || beforeCursor.length() == 0) return false;
+        if (beforeCursor == null || beforeCursor.length() < 2) return false;
         int end = beforeCursor.length();
         if (beforeCursor.charAt(end - 1) != ' ') return false;
-        if (end == 1) return true;
         char previous = beforeCursor.charAt(end - 2);
-        return previous != ' ' && previous != '\n'
-                && !isSentenceEnder(previous);
+        return Character.isLetterOrDigit(previous) || isCloser(previous);
     }
 
     /** Long-press alternate for a QWERTY letter value, or null when none. */

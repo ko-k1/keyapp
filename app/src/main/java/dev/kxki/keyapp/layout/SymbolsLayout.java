@@ -2,9 +2,10 @@ package dev.kxki.keyapp.layout;
 
 import dev.kxki.keyapp.keyboard.KeyLayout;
 
+import java.util.ArrayList;
 import java.util.List;
 
-/** Symbols panel (both shift layers). Shift state comes from {@link KeyLayout.Input}. */
+/** Symbols panel (both shift layers); split mirrors QWERTY. */
 public final class SymbolsLayout implements KeyboardLayoutProvider {
     private final boolean shifted;
 
@@ -16,34 +17,25 @@ public final class SymbolsLayout implements KeyboardLayoutProvider {
         return shifted ? KeyboardLayoutId.SYMBOLS_SHIFTED : KeyboardLayoutId.SYMBOLS;
     }
 
-    @Override public void build(KeyLayout.Input in, List<KeyLayout.Key> out) {
+    @Override public List<RowSpec> rows(KeyLayout.Input in) {
+        List<RowSpec> rows = new ArrayList<>(4);
         if (shifted) {
-            KeyLayout.addRow(out, in,
-                    new String[]{"~", "`", "|", "^", "_", "=", "\\", "/", "[", "]"},
-                    new String[]{"~", "`", "|", "^", "_", "=", "\\", "/", "[", "]"});
-            KeyLayout.addRow(out, in, 1,
-                    new String[]{"{", "}", "<", ">", "€", "£", "¥", "©", "®", "™"},
-                    new String[]{"{", "}", "<", ">", "€", "£", "¥", "©", "®", "™"});
-            KeyLayout.addRow(out, in, 2,
-                    new String[]{"⇪", "•", "√", "π", "÷", "×", "°", "¶", "⌫"},
-                    new String[]{"#shift", "•", "√", "π", "÷", "×", "°", "¶", "#del"});
-            KeyLayout.addSpaceRow(out, in, 3,
-                    new String[]{"ABC", "clip"}, new String[]{"#abc", "#clip"},
-                    "space", " ",
-                    new String[]{".", "↵"}, new String[]{".", "#enter"});
-            return;
+            rows.add(RowSpec.of(KeySpec.chars("~`|^_=\\/[]")).splitAt(5));
+            rows.add(RowSpec.of(KeySpec.chars("{}<>€£¥©®™")).splitAt(5));
+            rows.add(RowSpec.of(Rows.concat(new KeySpec[]{KeySpec.key("⇪", "#shift")},
+                    KeySpec.chars("•√π÷×°¶"), new KeySpec[]{KeySpec.key("⌫", "#del")}))
+                    .splitAt(5).rightOffset(1f));
+        } else {
+            rows.add(RowSpec.of(KeySpec.chars("1234567890")).splitAt(5));
+            rows.add(RowSpec.of(KeySpec.chars("@#$%&*-+()")).splitAt(5));
+            rows.add(RowSpec.of(Rows.concat(new KeySpec[]{KeySpec.key("⇧", "#shift")},
+                    KeySpec.chars(",?!'\":;"), new KeySpec[]{KeySpec.key("⌫", "#del")}))
+                    .splitAt(5).rightOffset(1f));
         }
-        KeyLayout.addRow(out, in,
-                KeyLayout.split("1234567890"), KeyLayout.split("1234567890"));
-        KeyLayout.addRow(out, in, 1,
-                new String[]{"@", "#", "$", "%", "&", "*", "-", "+", "(", ")"},
-                new String[]{"@", "#", "$", "%", "&", "*", "-", "+", "(", ")"});
-        KeyLayout.addRow(out, in, 2,
-                new String[]{"⇧", ",", "?", "!", "'", "\"", ":", ";", "⌫"},
-                new String[]{"#shift", ",", "?", "!", "'", "\"", ":", ";", "#del"});
-        KeyLayout.addSpaceRow(out, in, 3,
-                new String[]{"ABC", "clip"}, new String[]{"#abc", "#clip"},
-                "space", " ",
-                new String[]{".", "↵"}, new String[]{".", "#enter"});
+        rows.add(Rows.spaceRow(in.split,
+                KeySpec.key("ABC", "#abc"), KeySpec.key("clip", "#clip"),
+                KeySpec.key(".", "."),
+                KeySpec.key(Rows.enterLabel(in.enterLabel, Rows.DEFAULT_ENTER_QWERTY), "#enter")));
+        return rows;
     }
 }

@@ -4,7 +4,7 @@ package dev.kxki.keyapp.kana;
 public final class KanaTable {
     private static final String[] KANA_MODIFIER_CYCLES = {
             "あぁ", "いぃ", "うぅゔ", "えぇ", "おぉ",
-            "かゕが", "きぎ", "くぐ", "けゖげ", "こご",
+            "かが", "きぎ", "くぐ", "けげ", "こご",
             "さざ", "しじ", "すず", "せぜ", "そぞ",
             "ただ", "ちぢ", "つっづ", "てで", "とど",
             "はばぱ", "ひびぴ", "ふぶぷ", "へべぺ", "ほぼぽ",

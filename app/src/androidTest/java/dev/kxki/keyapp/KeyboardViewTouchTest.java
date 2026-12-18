@@ -21,7 +21,10 @@ import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import dev.kxki.keyapp.ime.ImeCandidate;
 import dev.kxki.keyapp.keyboard.DeleteRange;
+import dev.kxki.keyapp.keyboard.KeyboardMode;
+import dev.kxki.keyapp.keyboard.SplitMode;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -85,10 +88,11 @@ public final class KeyboardViewTouchTest {
         touch(pointerAction(MotionEvent.ACTION_POINTER_DOWN, 1),
                 new int[]{0, 1}, new float[][]{delete, shift});
         int deletePressed = colorAt(delete[0], delete[1] - dp(12));
-        assertEquals(shiftIdle, colorAt(shift[0], shift[1] - dp(12)));
+        assertNotEquals(shiftIdle, colorAt(shift[0], shift[1] - dp(12)));
 
         touch(MotionEvent.ACTION_CANCEL, new int[]{0, 1}, new float[][]{delete, shift});
         assertNotEquals(deletePressed, colorAt(delete[0], delete[1] - dp(12)));
+        assertEquals(shiftIdle, colorAt(shift[0], shift[1] - dp(12)));
 
         Thread.sleep(600);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
@@ -148,9 +152,9 @@ public final class KeyboardViewTouchTest {
             view.setKeyFadeDurationMs(160);
         });
         tap(japaneseKeyCenter()[0], japaneseKeyCenter()[1]);
-        List<KeyboardView.Candidate> candidates = new ArrayList<>();
-        candidates.add(new KeyboardView.Candidate(7, "あい", "", false));
-        onMain(() -> view.setMozcState(candidates, true, false));
+        List<ImeCandidate> candidates = new ArrayList<>();
+        candidates.add(new ImeCandidate(7, "あい", "", false));
+        onMain(() -> view.setImeState(candidates, true, false));
         float sampleX = keyboardLeft() + dp(60);
         float sampleY = dp(20);
         int idle = colorAt(sampleX, sampleY);
@@ -168,11 +172,11 @@ public final class KeyboardViewTouchTest {
 
     @Test public void candidateStripScrollsThroughEverySuggestion() {
         tap(japaneseKeyCenter()[0], japaneseKeyCenter()[1]);
-        List<KeyboardView.Candidate> candidates = new ArrayList<>();
+        List<ImeCandidate> candidates = new ArrayList<>();
         for (int i = 0; i < 30; i++) {
-            candidates.add(new KeyboardView.Candidate(i, "候補候補候補", "", false));
+            candidates.add(new ImeCandidate(i, "候補候補候補", "", false));
         }
-        onMain(() -> view.setMozcState(candidates, true, false));
+        onMain(() -> view.setImeState(candidates, true, false));
         colorAt(dp(50), dp(20));
 
         float[] start = {WIDTH / 2f, dp(20)};
@@ -181,9 +185,10 @@ public final class KeyboardViewTouchTest {
         touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{end});
         touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{end});
         colorAt(dp(50), dp(20));
-        tap(WIDTH - dp(56), dp(20));
+        tap(WIDTH - dp(90), dp(20));
 
         assertEquals(29, action.candidateId);
+        assertEquals(0, action.addWordRequests);
     }
 
     @Test public void shortTapSpaceWorksInQwertyAndJapanese() {
@@ -308,7 +313,7 @@ public final class KeyboardViewTouchTest {
         enterJapanese();
         float[] key = japaneseKeyCenter(0, 4);
         int hidden = flickTileColor(0, 4, 2);
-        float[] left = {key[0] - dp(30), key[1]};
+        float[] left = {key[0] - dp(40), key[1]};
 
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
         touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{left});
@@ -382,6 +387,67 @@ public final class KeyboardViewTouchTest {
         });
         tap(qCenter()[0], qCenter()[1]);
         assertEquals(Arrays.asList("q"), action.rawTexts);
+    }
+
+    @Test public void smallBackspaceDriftStaysASingleDelete() {
+        enterJapanese();
+        float[] key = japaneseKeyCenter(0, 4);
+        float[] drift = {key[0] - dp(24), key[1]};
+        touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
+        touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{drift});
+        touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{drift});
+        assertEquals(0, action.deleteRanges.size());
+        assertEquals(1, action.backspaces);
+    }
+
+    @Test public void backspaceRepeatDoesNotAddADeleteOrRangeOnRelease() throws Exception {
+        enterJapanese();
+        float[] key = japaneseKeyCenter(0, 4);
+        touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
+        Thread.sleep(475);
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        // Drifting while repeating must neither stop into a range delete nor tap.
+        float[] drift = {key[0] - dp(60), key[1]};
+        touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{drift});
+        int repeated = action.backspaces;
+        touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{drift});
+        assertTrue(repeated > 0);
+        assertEquals(repeated, action.backspaces);
+        assertEquals(0, action.deleteRanges.size());
+    }
+
+    @Test public void languageKeysReportModeChanges() {
+        enterJapanese();
+        assertEquals(1, action.modes.size());
+        assertTrue(action.modes.get(0).isFlickEntry());
+        tap(japaneseKeyCenter(1, 0)[0], japaneseKeyCenter(1, 0)[1]);
+        assertTrue(action.modes.get(1).isEnglishPanel());
+    }
+
+    @Test public void twoRowReturnKeyOnTheKanaPad() {
+        enterJapanese();
+        float[] lower = japaneseKeyCenter(3, 4);
+        tap(lower[0], lower[1]);
+        assertEquals(1, action.enters);
+    }
+
+    @Test public void splitKeyboardLeavesTheCenterEmpty() {
+        onMain(() -> view.setSplit(SplitMode.ON, 25));
+        float y = rowCenter(0);
+        tap(keyboardLeft() + keyboardWidth() / 2f, y);
+        assertEquals(0, action.rawTexts.size());
+        // Outer keys still type.
+        float[] q = {keyboardLeft() + dp(12) + dp(8), y};
+        tap(q[0], q[1]);
+        assertEquals(Arrays.asList("q"), action.rawTexts);
+        float[] p = {keyboardLeft() + keyboardWidth() - dp(12) - dp(8), y};
+        tap(p[0], p[1]);
+        assertEquals(Arrays.asList("q", "p"), action.rawTexts);
+    }
+
+    @Test public void privacyBadgeTogglesWithoutCandidates() {
+        tap(keyboardLeft() + dp(12), dp(20));
+        assertEquals(1, action.privacyToggles);
     }
 
     private void overlap(float[] first, float[] second, int firstReleaseIndex) {
@@ -558,6 +624,10 @@ public final class KeyboardViewTouchTest {
         int backspaces;
         int candidateId = -1;
         int clipboardClears;
+        int addWordRequests;
+        int enters;
+        int privacyToggles;
+        final List<KeyboardMode> modes = new ArrayList<>();
 
         @Override public void onKana(String kana) { kanas.add(kana); }
         @Override public void onKanaModifier() {}
@@ -569,11 +639,12 @@ public final class KeyboardViewTouchTest {
         @Override public void onCursorMove(int horizontal, int vertical) {
             cursorMoves.add(horizontal + "," + vertical);
         }
-        @Override public void onEnter() {}
+        @Override public void onEnter() { enters++; }
         @Override public void onRawText(String text) { rawTexts.add(text); }
-        @Override public void onJapaneseChanged(boolean enabled) {}
+        @Override public void onModeChanged(KeyboardMode mode) { modes.add(mode); }
         @Override public void onCandidate(int candidateId) { this.candidateId = candidateId; }
-        @Override public void onPrivateModeToggle() {}
+        @Override public void onPrivateModeToggle() { privacyToggles++; }
         @Override public void onClipboardClear() { clipboardClears++; }
+        @Override public void onAddWordRequested() { addWordRequests++; }
     }
 }

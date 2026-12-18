@@ -8,8 +8,11 @@ import android.content.pm.PackageInfo;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -20,6 +23,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Scanner;
 
+import dev.kxki.keyapp.keyboard.KeyboardSettings;
+import dev.kxki.keyapp.keyboard.SplitMode;
 import dev.kxki.keyapp.onboarding.OnboardingActivity;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 import dev.kxki.keyapp.prefs.PrefsKeys;
@@ -120,10 +125,16 @@ public final class SettingsActivity extends Activity {
 
         addSlider(root, preferences, R.string.key_spacing,
                 KeyboardPrefsRepository.KEY_GAP_SETTING,
-                KeyboardView.DEFAULT_KEY_GAP_DP, KeyboardView.MAX_KEY_GAP_DP);
+                KeyboardSettings.DEFAULT_KEY_GAP_DP, 0, KeyboardSettings.MAX_KEY_GAP_DP);
         addSlider(root, preferences, R.string.key_roundness,
                 KeyboardPrefsRepository.KEY_RADIUS_SETTING,
-                KeyboardView.DEFAULT_KEY_RADIUS_DP, KeyboardView.MAX_KEY_RADIUS_DP);
+                KeyboardSettings.DEFAULT_KEY_RADIUS_DP, 0, KeyboardSettings.MAX_KEY_RADIUS_DP);
+
+        addSection(root, R.string.section_layout);
+        addSplitChoice(root, preferences);
+        addSlider(root, preferences, R.string.split_gap,
+                KeyboardPrefsRepository.SPLIT_GAP_SETTING, SplitMode.DEFAULT_GAP_PERCENT,
+                SplitMode.MIN_GAP_PERCENT, SplitMode.MAX_GAP_PERCENT);
 
         addSection(root, R.string.section_maintenance);
         Button resize = new Button(this);
@@ -176,10 +187,35 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private void addSplitChoice(LinearLayout root, SharedPreferences preferences) {
+        TextView label = new TextView(this);
+        label.setText(R.string.split_keyboard);
+        root.addView(label);
+        RadioGroup group = new RadioGroup(this);
+        group.setOrientation(RadioGroup.VERTICAL);
+        SplitMode current = KeyboardPrefsRepository.splitMode(preferences);
+        int[] labels = {R.string.split_off, R.string.split_auto, R.string.split_on};
+        SplitMode[] modes = {SplitMode.OFF, SplitMode.AUTO, SplitMode.ON};
+        for (int i = 0; i < modes.length; i++) {
+            RadioButton option = new RadioButton(this);
+            option.setId(View.generateViewId());
+            option.setText(labels[i]);
+            SplitMode mode = modes[i];
+            group.addView(option);
+            if (mode == current) group.check(option.getId());
+            option.setOnCheckedChangeListener((button, checked) -> {
+                if (checked) KeyboardPrefsRepository.setSplitMode(preferences, mode);
+            });
+        }
+        root.addView(group);
+    }
+
     private void addSlider(LinearLayout root, SharedPreferences preferences, int labelResource,
-            KeyboardPrefsRepository.IntSetting setting, int defaultValue, int maximum) {
+            KeyboardPrefsRepository.IntSetting setting, int defaultValue, int minimum,
+            int maximum) {
         TextView label = new TextView(this);
         SeekBar slider = new SeekBar(this);
+        slider.setMin(minimum);
         slider.setMax(maximum);
         slider.setProgress(setting.get(preferences, defaultValue));
         label.setText(getString(labelResource, slider.getProgress()));

@@ -29,9 +29,14 @@ public final class PrivacyPolicy {
 
     public static boolean isSensitive(EditorInfo info) {
         if (info == null) return false;
-        if ((info.imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true;
-        int inputClass = info.inputType & InputType.TYPE_MASK_CLASS;
-        int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
+        return isSensitive(info.inputType, info.imeOptions);
+    }
+
+    /** Pure input-type check without Android objects, so it stays unit-testable. */
+    public static boolean isSensitive(int inputType, int imeOptions) {
+        if ((imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true;
+        int inputClass = inputType & InputType.TYPE_MASK_CLASS;
+        int variation = inputType & InputType.TYPE_MASK_VARIATION;
         if (inputClass == InputType.TYPE_CLASS_NUMBER) {
             return variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
         }

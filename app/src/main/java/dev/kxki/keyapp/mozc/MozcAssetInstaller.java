@@ -22,6 +22,8 @@ public final class MozcAssetInstaller {
     public static final String REVISION = "7f1973ba0ee6c94483253ecfa70ff33dd084d5c3";
     static final String MANIFEST = "mozc/manifest.properties";
     static final String DATA = "mozc/mozc.data";
+    /** Records the hash already verified for an installed file's size/mtime. */
+    static final String STAMP = "mozc.data.verified";
 
     private MozcAssetInstaller() {}
 
@@ -37,7 +39,8 @@ public final class MozcAssetInstaller {
         }
     }
 
-    public static InstalledAssets install(Context context) throws IOException {
+    /** Synchronized: the IME and settings screen may install concurrently in one process. */
+    public static synchronized InstalledAssets install(Context context) throws IOException {
         AssetManager manager = context.getAssets();
         Properties properties = loadManifest(manager);
         if (!REVISION.equals(properties.getProperty("mozc.revision"))) {
@@ -55,7 +58,15 @@ public final class MozcAssetInstaller {
             throw new IOException("Cannot create Mozc private storage");
         }
         File data = new File(root, "mozc.data");
+        File stamp = new File(root, STAMP);
+        // Hashing ~19 MB on every process start delays the first keystroke;
+        // trust a previous verification while the file is unchanged.
+        if (data.isFile() && stampMatches(stamp, data, expectedHash)) {
+            return new InstalledAssets(data, profile, expectedVersion);
+        }
+        deleteStaleTemporaries(root);
         if (!data.isFile() || !expectedHash.equals(sha256(data))) {
+            stamp.delete();
             File temporary = File.createTempFile("mozc", ".data", root);
             try {
                 try (InputStream input = new BufferedInputStream(manager.open(DATA));
@@ -75,6 +86,7 @@ public final class MozcAssetInstaller {
                 if (temporary.exists()) temporary.delete();
             }
         }
+        writeStamp(stamp, data, expectedHash);
         return new InstalledAssets(data, profile, expectedVersion);
     }
 
@@ -92,6 +104,38 @@ public final class MozcAssetInstaller {
         } catch (IOException exception) {
             return "Mozc assets not installed";
         }
+    }
+
+    static String stampLine(File data, String hash) {
+        return hash + " " + data.length() + " " + data.lastModified();
+    }
+
+    static boolean stampMatches(File stamp, File data, String expectedHash) {
+        if (!stamp.isFile() || stamp.length() > 256) return false;
+        try {
+            String line = new String(Files.readAllBytes(stamp.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8).trim();
+            return line.equals(stampLine(data, expectedHash));
+        } catch (IOException | RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static void writeStamp(File stamp, File data, String hash) {
+        try {
+            Files.write(stamp.toPath(),
+                    stampLine(data, hash).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException ignored) {
+            // Only an optimization: the next start verifies by hashing again.
+        }
+    }
+
+    /** Copies interrupted by a process kill leave ~19 MB temp files behind. */
+    private static void deleteStaleTemporaries(File root) {
+        File[] leftovers = root.listFiles((dir, name) ->
+                name.startsWith("mozc") && name.endsWith(".data") && !name.equals("mozc.data"));
+        if (leftovers == null) return;
+        for (File leftover : leftovers) leftover.delete();
     }
 
     static Properties loadManifest(AssetManager manager) throws IOException {

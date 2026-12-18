@@ -59,4 +59,12 @@
     <string name="onboarding_selected_yes">✓ KeyAppが選択されています</string>
     <string name="onboarding_selected_no">○ KeyAppはまだ選択されていません</string>
     <string name="keyboard_content_description">KeyAppキーボード。上に候補、下にキー。</string>
+    <string name="kana_only_notice">かなのみ · Mozc利用不可</string>
+    <string name="word_exists">登録済みです</string>
+    <string name="section_layout">レイアウト</string>
+    <string name="split_keyboard">分割キーボード</string>
+    <string name="split_off">オフ</string>
+    <string name="split_auto">横長画面のみ (横向き・タブレット)</string>
+    <string name="split_on">常に分割</string>
+    <string name="split_gap">分割の間隔: %1$d%%</string>
 </resources>

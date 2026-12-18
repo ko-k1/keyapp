@@ -1,13 +1,11 @@
 package dev.kxki.keyapp.keyboard;
 
 /**
- * Immutable keyboard mode value object.
+ * Immutable keyboard panel state: which panel is visible plus shift.
  *
- * <p>Replaces the five interacting booleans ({@code japanese}, {@code symbols},
- * {@code numberMode}, {@code clipboard}, {@code shifted}/{@code shiftLocked}) that were
- * previously scattered across {@code KeyboardView} and {@code KeyLayout.Input}.
- * A single value makes mode transitions explicit, unit-testable, and extensible:
- * adding a new language or panel means adding a mode, not another boolean flag.
+ * <p>This is the single source of truth the view renders from and the only
+ * place panel-switch keys are interpreted, so mode transitions stay explicit
+ * and unit-testable instead of being scattered boolean assignments.
  */
 public final class KeyboardMode {
     public final boolean japanese;
@@ -23,12 +21,28 @@ public final class KeyboardMode {
         this.symbols = symbols;
         this.numberMode = numberMode;
         this.clipboard = clipboard;
-        this.shifted = shifted;
+        this.shifted = shifted || shiftLocked;
         this.shiftLocked = shiftLocked;
     }
 
     public static KeyboardMode initial() {
+        return english();
+    }
+
+    public static KeyboardMode english() {
         return new KeyboardMode(false, false, false, false, false, false);
+    }
+
+    public static KeyboardMode japaneseKana() {
+        return new KeyboardMode(true, false, false, false, false, false);
+    }
+
+    public static KeyboardMode japaneseNumbers() {
+        return new KeyboardMode(true, false, true, false, false, false);
+    }
+
+    public static KeyboardMode symbolPanel() {
+        return new KeyboardMode(false, true, false, false, false, false);
     }
 
     /** 12-key flick entry is active (Japanese kana panel, not symbols/numbers). */
@@ -36,14 +50,24 @@ public final class KeyboardMode {
         return japanese && !symbols && !numberMode && !clipboard;
     }
 
-    /** Backspace flick ranges only apply on the kana panel. */
-    public boolean isBackspaceFlickEnabled() {
-        return isFlickEntry();
+    /** Raw English QWERTY: auto-caps and letter long-press apply here only. */
+    public boolean isEnglishPanel() {
+        return !japanese && !symbols && !numberMode && !clipboard;
     }
 
-    /** Space triggers conversion only on the kana panel. */
+    /** Backspace flick ranges apply on the Japanese panels (kana and numbers). */
+    public boolean isBackspaceFlickEnabled() {
+        return japanese && !symbols && !clipboard;
+    }
+
+    /** Space converts (instead of inserting a space) only on Japanese panels. */
     public boolean isConversionSpace() {
-        return isFlickEntry();
+        return japanese && !symbols;
+    }
+
+    /** Single characters on this panel commit directly instead of composing kana. */
+    public boolean commitsRawCharacters() {
+        return !japanese || symbols || numberMode;
     }
 
     public KeyboardMode withJapanese(boolean enabled) {
@@ -71,8 +95,44 @@ public final class KeyboardMode {
         return withShift(!shifted, false);
     }
 
+    /** Releases a one-shot shift after a character; caps lock stays. */
+    public KeyboardMode afterCharacter() {
+        return shifted && !shiftLocked ? withShift(false, false) : this;
+    }
+
     public KeyboardMode resetForInput() {
         return initial();
+    }
+
+    /** Whether {@code value} is a panel-switch key handled by {@link #onPanelKey}. */
+    public static boolean isPanelKey(String value) {
+        switch (value) {
+            case "#sym":
+            case "#num":
+            case "#abc":
+            case "#en":
+            case "#jp":
+            case "#clip":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Applies a panel-switch key. Entering a panel always clears shift: a
+     * one-shot (auto-caps) shift must not open the second symbols page.
+     */
+    public KeyboardMode onPanelKey(String value) {
+        switch (value) {
+            case "#sym": return symbolPanel();
+            case "#num": return japaneseNumbers();
+            case "#abc":
+            case "#en": return english();
+            case "#jp": return japaneseKana();
+            case "#clip": return withClipboard(!clipboard).withShift(false, false);
+            default: return this;
+        }
     }
 
     @Override public boolean equals(Object other) {

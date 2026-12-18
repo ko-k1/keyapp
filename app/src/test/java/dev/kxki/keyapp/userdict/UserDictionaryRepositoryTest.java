@@ -22,4 +22,13 @@ public final class UserDictionaryRepositoryTest {
         assertNull(UserDictionaryRepository.decode("no-tab-here"));
         assertNull(UserDictionaryRepository.decode("kyouto\t京都"));
     }
+
+    @Test public void katakanaReadingsMatchHiraganaComposition() {
+        assertEquals("きょうと", UserDictionaryRepository.normalizeReading("キョウト"));
+        assertEquals("らーめん", UserDictionaryRepository.normalizeReading("ラーメン"));
+        assertEquals("ゔぁ", UserDictionaryRepository.normalizeReading("ヴァ"));
+        assertEquals("ヷ", UserDictionaryRepository.normalizeReading("ヷ"));
+        assertEquals(new UserDictionaryEntry("きょうと", "京都"),
+                UserDictionaryRepository.decode("キョウト\t京都"));
+    }
 }
