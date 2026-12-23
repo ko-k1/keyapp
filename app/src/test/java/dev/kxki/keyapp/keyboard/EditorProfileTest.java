@@ -45,6 +45,23 @@ public final class EditorProfileTest {
         assertTrue(password.isSameKind(EditorProfile.from(TEXT | 0xe0, 0)));
     }
 
+    /** The engine may still be loading when the first digit of a PIN is typed. */
+    @Test public void digitsOfANumberFieldSkipTheEngine() {
+        KeyboardMode numbers = KeyboardMode.japaneseNumbers();
+        for (int inputType : new int[] {NUMBER, NUMBER | 0x10, PHONE, 4 /* date and time */}) {
+            EditorProfile field = EditorProfile.from(inputType, 0);
+            assertFalse(field.needsEngine(field.initialMode(true)));
+            assertFalse(field.needsEngine(numbers.withClipboard(true)));
+            assertTrue(field.needsEngine(KeyboardMode.japaneseKana()));
+        }
+        // Next to the kana panel, space on the number pad still converts.
+        EditorProfile prose = EditorProfile.from(TEXT, 0);
+        assertTrue(prose.needsEngine(numbers));
+        assertTrue(prose.needsEngine(KeyboardMode.japaneseKana()));
+        assertFalse(prose.needsEngine(KeyboardMode.english()));
+        assertFalse(prose.needsEngine(KeyboardMode.symbolPanel()));
+    }
+
     @Test public void helpersOnlyInProse() {
         assertTrue(EditorProfile.from(TEXT, 0).allowsAutoCaps());
         assertFalse(EditorProfile.from(TEXT | 0x20, 0).allowsAutoCaps());

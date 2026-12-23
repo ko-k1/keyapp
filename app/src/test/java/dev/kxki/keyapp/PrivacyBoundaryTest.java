@@ -70,6 +70,35 @@ public final class PrivacyBoundaryTest {
         assertFalse(text.contains("android.permission.ACCESS_NETWORK_STATE"));
     }
 
+    /** allowBackup alone does not stop every transfer to a new phone since Android 12. */
+    @Test public void nothingIsBackedUpOrTransferred() throws Exception {
+        org.w3c.dom.Element application = (org.w3c.dom.Element) xml("AndroidManifest.xml")
+                .getElementsByTagName("application").item(0);
+        assertEquals("false", application.getAttribute("android:allowBackup"));
+        assertEquals("@xml/data_extraction_rules",
+                application.getAttribute("android:dataExtractionRules"));
+        org.w3c.dom.Element rules = xml("res/xml/data_extraction_rules.xml");
+        assertEquals(0, rules.getElementsByTagName("include").getLength());
+        for (String mode : new String[] {"cloud-backup", "device-transfer"}) {
+            org.w3c.dom.NodeList excluded = ((org.w3c.dom.Element)
+                    rules.getElementsByTagName(mode).item(0)).getElementsByTagName("exclude");
+            java.util.Set<String> domains = new java.util.TreeSet<>();
+            for (int i = 0; i < excluded.getLength(); i++) {
+                org.w3c.dom.Element rule = (org.w3c.dom.Element) excluded.item(i);
+                assertEquals(".", rule.getAttribute("path"));
+                domains.add(rule.getAttribute("domain"));
+            }
+            assertEquals(mode, "[database, external, file, root, sharedpref]", domains.toString());
+        }
+    }
+
+    private static org.w3c.dom.Element xml(String path) throws Exception {
+        java.io.File file = new java.io.File("src/main/" + path);
+        if (!file.exists()) file = new java.io.File("app/src/main/" + path);
+        return javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(file).getDocumentElement();
+    }
+
     private static final class FakeUserDict implements dev.kxki.keyapp.userdict.UserDictionaryProvider {
         int adds;
         @Override public java.util.List<dev.kxki.keyapp.userdict.UserDictionaryEntry> entries() {

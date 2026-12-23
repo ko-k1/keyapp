@@ -25,6 +25,16 @@ public final class ClipboardLogicTest {
         assertEquals("  hi  ", ClipboardLogic.normalizeText("  hi  "));
     }
 
+    @Test public void clipsExpireByTheirDistanceInTime() {
+        long now = 1_800_000_000_000L;
+        assertFalse(ClipboardLogic.isExpired(now, now));
+        assertFalse(ClipboardLogic.isExpired(now - ClipboardLogic.LIFETIME_MS + 1, now));
+        assertTrue(ClipboardLogic.isExpired(now - ClipboardLogic.LIFETIME_MS, now));
+        // The clock was set back: by minutes, and by a year.
+        assertFalse(ClipboardLogic.isExpired(now + 60_000, now));
+        assertTrue(ClipboardLogic.isExpired(now + 365 * ClipboardLogic.LIFETIME_MS, now));
+    }
+
     @Test public void mergeDedupsAndReportsChange() {
         List<String> history = new ArrayList<>(Arrays.asList("b", "a"));
         assertTrue(ClipboardLogic.mergeItem(history, "c"));

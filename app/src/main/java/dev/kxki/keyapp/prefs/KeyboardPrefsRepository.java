@@ -7,6 +7,7 @@ import android.os.Build;
 import android.view.WindowManager;
 
 import dev.kxki.keyapp.keyboard.GlassPalette;
+import dev.kxki.keyapp.keyboard.KeyboardFrame;
 import dev.kxki.keyapp.keyboard.KeyboardSettings;
 import dev.kxki.keyapp.keyboard.SplitMode;
 import dev.kxki.keyapp.keyboard.ThemeMode;
@@ -252,8 +253,9 @@ public final class KeyboardPrefsRepository {
         return prefs(context).getInt(key(HEIGHT, context), defValue);
     }
 
+    /** {@link KeyboardFrame#UNBOUNDED} for the full width of whatever screen there is. */
     public static int loadWidth(Context context) {
-        return prefs(context).getInt(key(WIDTH, context), screenWidthDp(context));
+        return prefs(context).getInt(key(WIDTH, context), KeyboardFrame.UNBOUNDED);
     }
 
     public static int loadLeft(Context context) {
@@ -276,10 +278,5 @@ public final class KeyboardPrefsRepository {
     public static String key(String prefix, Context context) {
         return prefix + (context.getResources().getConfiguration().orientation
                 == Configuration.ORIENTATION_LANDSCAPE ? "landscape" : "portrait");
-    }
-
-    public static int screenWidthDp(Context context) {
-        return Math.round(context.getResources().getDisplayMetrics().widthPixels
-                / context.getResources().getDisplayMetrics().density);
     }
 }

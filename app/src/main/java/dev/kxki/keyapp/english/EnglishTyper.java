@@ -58,6 +58,8 @@ public final class EnglishTyper {
     private boolean spaceIsOurs;
     /** The cursor was placed inside a word, where replacing its start would be wrong. */
     private boolean insideWord;
+    /** The word before the cursor was learned when it was picked or ended; once is enough. */
+    private boolean wordLearned;
     private long lastSpaceMs = NEVER;
     /** What a correction replaced and wrote, while backspace can still undo it. */
     private String correctedFrom;
@@ -73,6 +75,7 @@ public final class EnglishTyper {
         this.options = options;
         forgetTransientState();
         insideWord = false;
+        wordLearned = false;
         clear();
         if (options.suggestions) suggester.warmUp();
     }
@@ -150,6 +153,7 @@ public final class EnglishTyper {
                 commit(connection, from + separator);
                 if (!options.isPrivate) suggester.trust(from);
             } else {
+                if (wordLearned && endsInWord(cache.before(connection))) wordLearned = false;
                 cache.backspace(connection);
             }
         } finally {
@@ -191,6 +195,7 @@ public final class EnglishTyper {
         }
         if (!options.isPrivate) {
             if (id == LITERAL_ID) suggester.trust(word); else suggester.learn(now.newer, word);
+            wordLearned = true;
         }
         host.releaseShift();
         changed();
@@ -203,6 +208,7 @@ public final class EnglishTyper {
         forgetTransientState();
         InputConnection connection = host.connection();
         insideWord = false;
+        wordLearned = false;
         if (options.suggestions && host.isLatinPanel() && connection != null) {
             CharSequence after = connection.getTextAfterCursor(1, 0);
             insideWord = after != null && after.length() > 0
@@ -287,21 +293,27 @@ public final class EnglishTyper {
         commit(connection, correction + separator);
         correctedFrom = typed;
         correctedTo = correction + separator;
-        if (!options.isPrivate) suggester.learn(shownFor.newer, correction);
+        if (!options.isPrivate) {
+            suggester.learn(shownFor.newer, correction);
+            wordLearned = true;
+        }
         return true;
     }
 
     /** A separator is about to follow the word before the cursor. */
     private void finishWord(InputConnection connection) {
-        if (options.isPrivate || !options.suggestions || insideWord) return;
+        if (options.isPrivate || !options.suggestions || insideWord || wordLearned) return;
+        if (cache.hasSelection()) return; // the word may reach into what is replaced
         WordContext context = WordContext.before(cache.before(connection));
         if (context.typed == null || context.typed.isEmpty()) return;
         suggester.learn(context.newer, context.typed);
+        wordLearned = true;
     }
 
     private void commit(InputConnection connection, String text) {
         connection.commitText(text, 1);
         cache.inserted(text);
+        if (endsInWord(text)) wordLearned = false; // a new word, or a longer one
     }
 
     private void delete(InputConnection connection, int count) {
@@ -313,6 +325,12 @@ public final class EnglishTyper {
     /** Digits and signs may be part of a code or an address, which is not a word. */
     private static boolean endsWord(char value) {
         return Character.isWhitespace(value) || ATTACHING.indexOf(value) >= 0;
+    }
+
+    private static boolean endsInWord(CharSequence text) {
+        if (text.length() == 0) return false;
+        char last = text.charAt(text.length() - 1);
+        return WordContext.isWordLetter(last) || WordContext.isApostrophe(last);
     }
 
     private static boolean endsWith(CharSequence text, String end) {

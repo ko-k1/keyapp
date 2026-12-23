@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 
 import org.junit.Test;
 
+import dev.kxki.keyapp.ClipboardLogic;
 import dev.kxki.keyapp.FakePreferences;
 
 import java.util.Arrays;
@@ -24,10 +25,11 @@ public final class ClipboardCaptureControllerTest {
             return preferences.proxy;
         }
     };
+    private long now = 10;
     private ClipboardCaptureController clipboard = start();
 
     private ClipboardCaptureController start() {
-        ClipboardCaptureController next = new ClipboardCaptureController(context);
+        ClipboardCaptureController next = new ClipboardCaptureController(context, () -> now);
         next.start();
         return next;
     }
@@ -83,6 +85,84 @@ public final class ClipboardCaptureControllerTest {
         assertEquals(Collections.emptyList(), clipboard.history());
         show(false);
         assertEquals(Collections.singletonList("before"), clipboard.history());
+    }
+
+    private void restart() {
+        clipboard.stop();
+        clipboard = start();
+    }
+
+    private void assertStored(boolean expected, String text) {
+        assertEquals(expected, preferences.proxy.getAll().containsValue(text));
+    }
+
+    /** The system still has the clip, which must not bring it back with a new time. */
+    @Test public void aClipIsForgottenADayAfterItWasCopied() {
+        system.copy("one", 10);
+        now = 10 + ClipboardLogic.LIFETIME_MS - 1;
+        restart();
+        show(false);
+        assertEquals(Collections.singletonList("one"), clipboard.history());
+        assertStored(true, "one");
+
+        int reads = system.reads;
+        now++;
+        show(false);
+        assertEquals(Collections.emptyList(), clipboard.history());
+        assertStored(false, "one");
+        restart();
+        show(false);
+        assertEquals(Collections.emptyList(), clipboard.history());
+        assertEquals("the system reports each read", reads, system.reads);
+    }
+
+    @Test public void onlyOldClipsAreForgottenAlsoInPrivateMode() {
+        system.copy("old", 10);
+        now = system.copy("new", 10 + ClipboardLogic.LIFETIME_MS / 2);
+        now = 10 + ClipboardLogic.LIFETIME_MS;
+        show(true);
+        assertEquals(Collections.singletonList("new"), clipboard.history());
+        assertStored(false, "old");
+    }
+
+    @Test public void copyingATextAgainKeepsItLonger() {
+        system.copy("one", 10);
+        now = system.copy("one", 10 + ClipboardLogic.LIFETIME_MS / 2);
+        restart();
+        now = 10 + ClipboardLogic.LIFETIME_MS;
+        show(false);
+        assertEquals(Collections.singletonList("one"), clipboard.history());
+    }
+
+    /** Otherwise an update would empty the history, or keep it for good. */
+    @Test public void clipsOfAnOlderVersionGetOneMoreDay() {
+        clipboard.stop();
+        preferences.proxy.edit().putInt("clipboard_count", 2)
+                .putString("clipboard_item_0", "one").putString("clipboard_item_1", tooLong()).apply();
+        clipboard = start();
+        assertEquals(Collections.singletonList("one"), clipboard.history());
+        assertStored(false, tooLong());
+
+        now += ClipboardLogic.LIFETIME_MS / 2;
+        restart();
+        assertEquals(Collections.singletonList("one"), clipboard.history());
+        now += ClipboardLogic.LIFETIME_MS / 2;
+        restart();
+        assertEquals(Collections.emptyList(), clipboard.history());
+        assertStored(false, "one");
+    }
+
+    private static String tooLong() {
+        return String.join("", Collections.nCopies(ClipboardLogic.MAX_LENGTH + 1, "a"));
+    }
+
+    @Test public void aVeryLongTextStaysOut() {
+        system.copy("one", 1);
+        system.copy(tooLong(), 2);
+        assertEquals(Collections.singletonList("one"), clipboard.history());
+        String longest = tooLong().substring(1);
+        system.copy(longest, 3);
+        assertEquals(Arrays.asList(longest, "one"), clipboard.history());
     }
 
     @Test public void anUnknownTimeIgnoresNothing() {

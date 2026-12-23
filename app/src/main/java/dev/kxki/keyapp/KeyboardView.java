@@ -290,7 +290,7 @@ public final class KeyboardView extends View {
     }
 
     /** The frame to save, which may be larger than what fits this view. */
-    ResizeGeometry.Frame getWantedFrame() { return frame.wanted(); }
+    ResizeGeometry.Frame getFrameToStore() { return frame.toStore(); }
 
     int getKeyboardWidthDp() { return frame.widthDp(); }
     int getKeyboardHeightDp() { return frame.heightDp(); }

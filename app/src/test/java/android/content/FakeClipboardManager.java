@@ -8,11 +8,12 @@ public final class FakeClipboardManager extends ClipboardManager {
     private String text;
     private long time;
 
-    /** An app copies {@code text} at {@code time}. */
-    public void copy(String text, long time) {
+    /** An app copies {@code text} at {@code time}, which is returned. */
+    public long copy(String text, long time) {
         this.text = text;
         this.time = time;
         if (listener != null) listener.onPrimaryClipChanged();
+        return time;
     }
 
     @Override public void addPrimaryClipChangedListener(OnPrimaryClipChangedListener next) {

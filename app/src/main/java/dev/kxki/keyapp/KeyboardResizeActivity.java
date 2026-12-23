@@ -1,7 +1,6 @@
 package dev.kxki.keyapp;
 
 import android.app.Activity;
-import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -13,6 +12,7 @@ import android.widget.TextView;
 
 import dev.kxki.keyapp.keyboard.GlassPalette;
 import dev.kxki.keyapp.keyboard.GlassSheet;
+import dev.kxki.keyapp.keyboard.KeyboardFrame;
 import dev.kxki.keyapp.keyboard.KeyboardGeometry;
 import dev.kxki.keyapp.keyboard.ResizeGeometry;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
@@ -59,7 +59,8 @@ public final class KeyboardResizeActivity extends Activity {
         LinearLayout controls = new LinearLayout(this);
         controls.setPadding(dp(12), dp(12), dp(12), dp(12));
         addControl(controls, Page.quiet(this, R.string.reset, view ->
-                keyboard.setKeyboardFrame(screenWidthDp(this), 300, 0, 0)));
+                keyboard.setKeyboardFrame(KeyboardFrame.UNBOUNDED,
+                        KeyboardFrame.DEFAULT_HEIGHT_DP, 0, 0)));
         addControl(controls, Page.quiet(this, R.string.cancel, view -> finish()));
         addControl(controls, Page.primary(this, R.string.save, view -> save()));
         root.addView(controls);
@@ -75,14 +76,10 @@ public final class KeyboardResizeActivity extends Activity {
 
     private void save() {
         // Not the size on this screen, where the buttons take room from the keyboard.
-        ResizeGeometry.Frame frame = keyboard.getWantedFrame();
+        ResizeGeometry.Frame frame = keyboard.getFrameToStore();
         KeyboardPrefsRepository.saveFrame(this,
                 frame.widthDp, frame.heightDp, frame.leftDp, frame.bottomGapDp);
         finish();
-    }
-
-    private static int screenWidthDp(Context context) {
-        return KeyboardPrefsRepository.screenWidthDp(context);
     }
 
     private int dp(int value) {
