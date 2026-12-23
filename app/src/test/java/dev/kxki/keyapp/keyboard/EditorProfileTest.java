@@ -33,6 +33,18 @@ public final class EditorProfileTest {
         assertTrue(EditorProfile.from(TEXT, 0).initialMode(false).isEnglishPanel());
     }
 
+    @Test public void aPinIsAPasswordOnTheNumberPad() {
+        EditorProfile pin = EditorProfile.from(NUMBER | 0x10, 0);
+        EditorProfile password = EditorProfile.from(TEXT | 0x80, 0);
+        assertTrue(pin.initialMode(false).numberMode);
+        assertTrue(pin.initialMode(true).numberMode);
+        assertFalse(pin.remembersLanguage());
+        // A field that turns from one into the other needs the other panel.
+        assertFalse(pin.isSameKind(password));
+        assertTrue(pin.isSameKind(EditorProfile.from(NUMBER | 0x10, 6)));
+        assertTrue(password.isSameKind(EditorProfile.from(TEXT | 0xe0, 0)));
+    }
+
     @Test public void helpersOnlyInProse() {
         assertTrue(EditorProfile.from(TEXT, 0).allowsAutoCaps());
         assertFalse(EditorProfile.from(TEXT | 0x20, 0).allowsAutoCaps());

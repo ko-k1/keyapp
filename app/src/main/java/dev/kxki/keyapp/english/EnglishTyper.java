@@ -215,7 +215,7 @@ public final class EnglishTyper {
     public void refresh() {
         InputConnection connection = host.connection();
         if (!options.suggestions || !host.isLatinPanel() || insideWord || cache.hasSelection()
-                || connection == null) {
+                || connection == null || !cache.isKnown(connection)) {
             clear();
             return;
         }

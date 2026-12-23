@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.text.InputType;
+import android.view.inputmethod.EditorInfo;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -22,6 +24,7 @@ import dev.kxki.keyapp.clipboard.ClipboardCaptureController;
 import dev.kxki.keyapp.english.EnglishSuggester;
 import dev.kxki.keyapp.english.EnglishTyper;
 import dev.kxki.keyapp.ime.EditorTextCache;
+import dev.kxki.keyapp.ime.FakeEditor;
 import dev.kxki.keyapp.ime.ImeListener;
 import dev.kxki.keyapp.ime.TextEngine;
 
@@ -116,6 +119,22 @@ public final class KeyAppImeServiceTest {
         report(5, -1, -1);
         report(6, -1, -1);
         assertEquals(Collections.emptyList(), calls);
+    }
+
+    @Test public void rawFieldsGetABackspaceKey() throws Exception {
+        field("clipboard").set(service, new ClipboardCaptureController(context()));
+        field("preferences").set(service, new FakePreferences().proxy);
+        FakeEditor editor = new FakeEditor("ab");
+        EditorInfo field = new EditorInfo();
+        field.inputType = InputType.TYPE_NULL;
+        service.onStartInput(field, false);
+        cache.backspace(editor.connection());
+        assertEquals(2, editor.keyEvents);
+
+        field.inputType = InputType.TYPE_CLASS_TEXT;
+        service.onStartInput(field, false);
+        cache.backspace(editor.connection());
+        assertEquals("a|", editor.toString());
     }
 
     /** Copying after a password field closed is not private, and must reach the history. */

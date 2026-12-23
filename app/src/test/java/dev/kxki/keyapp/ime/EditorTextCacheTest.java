@@ -95,4 +95,34 @@ public final class EditorTextCacheTest {
         for (int i = 0; i < 5; i++) assertEquals("", before());
         assertEquals(1, editor.reads);
     }
+
+    @Test public void hiddenTextIsNotAnEmptyField() {
+        assertTrue(cache.isKnown(new FakeEditor("").connection()));
+        cache.reset(6, 6);
+        editor.mute = true;
+        assertFalse(cache.isKnown(editor.connection()));
+    }
+
+    /** A busy app answers too late; that must not last until another field is opened. */
+    @Test public void afterOneMissingAnswerACursorMoveAsksAgain() {
+        editor.mute = true;
+        assertEquals("", before());
+        editor.mute = false;
+        editor.moveTo(2);
+        cache.onSelectionChanged(2, 2);
+        assertEquals("He", before());
+        assertTrue(cache.isKnown(editor.connection()));
+    }
+
+    /** Terminals and games keep no text of their own; they wait for the key. */
+    @Test public void backspaceIsAKeyInRawEditors() {
+        cache.setRaw();
+        cache.backspace(editor.connection());
+        assertEquals(2, editor.keyEvents);
+        assertEquals("Hello |", editor.toString());
+        cache.reset(6, 6);
+        cache.backspace(editor.connection());
+        assertEquals(2, editor.keyEvents);
+        assertEquals("Hello|", editor.toString());
+    }
 }

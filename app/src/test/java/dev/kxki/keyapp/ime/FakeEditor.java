@@ -14,6 +14,8 @@ public final class FakeEditor {
     public int reads;
     /** The app does not expose its text. */
     public boolean mute;
+    /** Presses and releases of keys. */
+    public int keyEvents;
     public int batchDepth;
     private int composingStart = -1;
     private int composingEnd = -1;
@@ -73,6 +75,9 @@ public final class FakeEditor {
                 return true;
             case "setSelection":
                 select((int) arguments[0], (int) arguments[1]);
+                return true;
+            case "sendKeyEvent":
+                keyEvents++;
                 return true;
             case "beginBatchEdit":
                 batchDepth++;

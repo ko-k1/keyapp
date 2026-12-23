@@ -87,12 +87,18 @@ public final class InputConnectionOps {
     public static void sendCursorKeys(
             InputConnection connection, int movement, int negativeKey, int positiveKey) {
         int keyCode = movement < 0 ? negativeKey : positiveKey;
-        for (int i = 0; i < Math.abs(movement); i++) {
-            long time = SystemClock.uptimeMillis();
-            connection.sendKeyEvent(new KeyEvent(time, time, KeyEvent.ACTION_DOWN, keyCode, 0, 0,
-                    KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD,
-                    InputDevice.SOURCE_KEYBOARD));
-            connection.sendKeyEvent(new KeyEvent(time, time, KeyEvent.ACTION_UP, keyCode, 0, 0,
+        for (int i = 0; i < Math.abs(movement); i++) sendKey(connection, keyCode);
+    }
+
+    /** For editors without text of their own, which ignore deleteSurroundingText. */
+    public static void sendBackspaceKey(InputConnection connection) {
+        sendKey(connection, KeyEvent.KEYCODE_DEL);
+    }
+
+    private static void sendKey(InputConnection connection, int keyCode) {
+        long time = SystemClock.uptimeMillis();
+        for (int keyAction : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+            connection.sendKeyEvent(new KeyEvent(time, time, keyAction, keyCode, 0, 0,
                     KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD,
                     InputDevice.SOURCE_KEYBOARD));
         }

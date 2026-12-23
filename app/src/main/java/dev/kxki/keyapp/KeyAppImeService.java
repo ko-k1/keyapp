@@ -126,14 +126,19 @@ public final class KeyAppImeService extends InputMethodService
         regionReported = false;
         if (attribute == null) cache.reset(-1, -1);
         else cache.reset(attribute.initialSelStart, attribute.initialSelEnd);
+        // Not from the profile: that one is only replaced once the keyboard shows.
+        if (profileOf(attribute).kind == EditorProfile.Kind.RAW) cache.setRaw();
+    }
+
+    private static EditorProfile profileOf(EditorInfo attribute) {
+        return attribute == null ? EditorProfile.plainText()
+                : EditorProfile.from(attribute.inputType, attribute.imeOptions);
     }
 
     @Override public void onStartInputView(EditorInfo attribute, boolean restarting) {
         super.onStartInputView(attribute, restarting);
-        EditorProfile next = attribute == null
-                ? EditorProfile.plainText()
-                : EditorProfile.from(attribute.inputType, attribute.imeOptions);
-        boolean sameField = restarting && next.kind == profile.kind;
+        EditorProfile next = profileOf(attribute);
+        boolean sameField = restarting && next.isSameKind(profile);
         profile = next;
         if (keyboard == null) return;
         keyboard.setEnterLabel(profile.enterLabel);
@@ -443,8 +448,9 @@ public final class KeyAppImeService extends InputMethodService
                 || !KeyboardPrefsRepository.autoCapsEnabled(preferences, false)) return;
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return;
-        keyboard.setShiftForAutoCaps(
-                EnglishTextRules.shouldAutoCapitalize(cache.before(connection)));
+        // Text the app does not show is not the start of a sentence.
+        keyboard.setShiftForAutoCaps(cache.isKnown(connection)
+                && EnglishTextRules.shouldAutoCapitalize(cache.before(connection)));
     }
 
     // -------------------------------------------------------------- appearance
