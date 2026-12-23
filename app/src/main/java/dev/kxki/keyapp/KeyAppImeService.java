@@ -24,12 +24,8 @@ import dev.kxki.keyapp.english.EnglishSuggester;
 import dev.kxki.keyapp.english.EnglishTextRules;
 import dev.kxki.keyapp.english.EnglishTyper;
 import dev.kxki.keyapp.english.WordContext;
-import dev.kxki.keyapp.ime.ComposingRegion;
-import dev.kxki.keyapp.ime.EditorTextCache;
 import dev.kxki.keyapp.ime.ImeCandidate;
-import dev.kxki.keyapp.ime.ImeListener;
 import dev.kxki.keyapp.ime.ImeState;
-import dev.kxki.keyapp.ime.InputConnectionOps;
 import dev.kxki.keyapp.ime.TextEngine;
 import dev.kxki.keyapp.ime.TextEngineFactory;
 import dev.kxki.keyapp.keyboard.DeleteRange;
@@ -44,26 +40,26 @@ import dev.kxki.keyapp.privacy.PrivacyPolicy;
 /**
  * Connects the editor, the keyboard view and the two ways of typing: Japanese
  * goes through the {@link TextEngine} on its own thread, Latin text through
- * {@link EnglishTyper} straight into the editor.
+ * {@link EnglishTyper} straight into the editor. What is composed there, and
+ * when that ends, is up to {@link EditorSession}.
  *
  * <p>Not final only because tests put their own editor behind it.
  */
 public class KeyAppImeService extends InputMethodService
-        implements KeyboardView.OnKeyboardAction, ImeListener, EnglishTyper.Host {
+        implements KeyboardView.OnKeyboardAction, EditorSession.Host, EnglishTyper.Host {
     private static final int DEFAULT_HEIGHT_DP = 300;
 
-    private final EditorTextCache cache = new EditorTextCache();
+    private EditorSession session;
+    /** The engine of {@link #session}. */
     private TextEngine controller;
     private EnglishTyper typer;
     private KeyboardView keyboard;
     private ClipboardCaptureController clipboard;
     private SharedPreferences preferences;
+    /** Of the field the keyboard was shown for last. */
     private EditorProfile profile = EditorProfile.plainText();
-    private ImeState state;
-    private long activeToken;
     private boolean forcedPrivate;
     private boolean manualPrivate;
-    private final ComposingRegion composing = new ComposingRegion();
 
     private boolean blurAvailable;
     private Consumer<Boolean> blurListener;
@@ -75,8 +71,9 @@ public class KeyAppImeService extends InputMethodService
     @Override public void onCreate() {
         super.onCreate();
         preferences = KeyboardPrefsRepository.prefs(this);
-        controller = TextEngineFactory.create(this, this);
-        typer = new EnglishTyper(this, cache,
+        session = new EditorSession(this, listener -> TextEngineFactory.create(this, listener));
+        controller = session.engine();
+        typer = new EnglishTyper(this, session.text(),
                 new EnglishSuggester(getApplicationContext(), this::onEnglishSuggestions));
         clipboard = new ClipboardCaptureController(this);
         clipboard.setOnChanged(this::updateClipboardView);
@@ -93,7 +90,7 @@ public class KeyAppImeService extends InputMethodService
         palette = null;
         appliedFrame = null;
         applyUserSettings();
-        if (state != null) applyState(state);
+        if (session.engineState() != null) onEngineState(session.engineState());
         return keyboard;
     }
 
@@ -114,19 +111,11 @@ public class KeyAppImeService extends InputMethodService
 
     @Override public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
-        // After a rotation the same editor goes on and still underlines our text,
-        // which the engine is about to forget: the next kana would replace it.
-        InputConnection connection = getCurrentInputConnection();
-        if (composing.isActive() && connection != null) connection.finishComposingText();
         forcedPrivate = PrivacyPolicy.isSensitive(attribute);
         manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
         clipboard.setPrivate(isPrivate());
-        activeToken = controller.begin(isPrivate());
-        composing.end();
-        if (attribute == null) cache.reset(-1, -1);
-        else cache.reset(attribute.initialSelStart, attribute.initialSelEnd);
-        // Not from the profile: that one is only replaced once the keyboard shows.
-        if (profileOf(attribute).kind == EditorProfile.Kind.RAW) cache.setRaw();
+        // Not this.profile: that one is only replaced once the keyboard shows.
+        session.start(attribute, profileOf(attribute), isPrivate());
     }
 
     private static EditorProfile profileOf(EditorInfo attribute) {
@@ -141,7 +130,6 @@ public class KeyAppImeService extends InputMethodService
         profile = next;
         if (keyboard == null) return;
         keyboard.setEnterLabel(profile.enterLabel);
-        keyboard.setComposing(false);
         // A restart of the same field (chat apps reset it after "send") keeps
         // the user's panel; a new field picks one from its input type.
         if (!sameField) {
@@ -156,13 +144,8 @@ public class KeyAppImeService extends InputMethodService
     }
 
     @Override public void onFinishInput() {
-        InputConnection connection = getCurrentInputConnection();
-        if (connection != null) connection.finishComposingText();
-        controller.abandon();
+        session.finish();
         typer.save();
-        activeToken = 0;
-        state = null;
-        composing.end();
         // The password field is gone; what is copied from now on is not private.
         forcedPrivate = false;
         clipboard.setPrivate(isPrivate());
@@ -184,36 +167,12 @@ public class KeyAppImeService extends InputMethodService
         controller.close();
     }
 
-    /**
-     * When the user taps outside the composing text the editor commits it
-     * where it is, and an app that clears its field ("send") takes it away;
-     * the engine must forget it, or the next kana would be composed together
-     * with stale text at the new cursor. A tap inside the text moves the
-     * engine's cursor along.
-     */
     @Override public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart,
             int newSelEnd, int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
                 candidatesStart, candidatesEnd);
-        boolean moved = cache.onSelectionChanged(newSelStart, newSelEnd);
-        ComposingRegion.Change change = composing.onReport(
-                moved, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
-        if (change == ComposingRegion.Change.LEFT) {
-            InputConnection connection = getCurrentInputConnection();
-            if (connection != null) connection.finishComposingText();
-            endComposing();
-            cache.drop();
-            activeToken = controller.resetComposition();
-        } else if (change == ComposingRegion.Change.CURSOR) {
-            cache.placedInComposing(composing.cursor());
-            // A key on its way brings its own cursor, which wins.
-            if (controller.isIdle()) controller.placeCursor(composing.cursorInCodePoints());
-        } else if (moved && !composing.isActive() && controller.isIdle()
-                && (needsEngine() || state != null && !state.candidates.isEmpty())) {
-            // Suggestions for the next word made sense at the old position only,
-            // and the text in front of the cursor is another one now.
-            activeToken = controller.resetComposition();
-        }
+        boolean moved = session.onSelectionChanged(
+                newSelStart, newSelEnd, candidatesStart, candidatesEnd, needsEngine());
         if (!moved) return;
         refreshAutoCaps();
         typer.onEditorMoved();
@@ -228,7 +187,7 @@ public class KeyAppImeService extends InputMethodService
 
     /** Letters and digits may skip the engine unless one of its edits is still on the way. */
     private boolean typesDirectly() {
-        return !needsEngine() && controller.isIdle() && activeToken != 0;
+        return !needsEngine() && session.takesDirectEdits();
     }
 
     @Override public void onKana(String kana) { controller.kana(kana); }
@@ -244,7 +203,7 @@ public class KeyAppImeService extends InputMethodService
     }
 
     @Override public void onDeleteRange(DeleteRange range) {
-        if (typesDirectly()) onDeleteRange(activeToken, range); else controller.deleteRange(range);
+        if (typesDirectly()) session.deleteRange(range); else controller.deleteRange(range);
     }
 
     @Override public void onSpace(boolean japanese) {
@@ -253,14 +212,14 @@ public class KeyAppImeService extends InputMethodService
     }
 
     @Override public void onCursorMove(int horizontal, int vertical) {
-        if (typesDirectly()) onEditorCursorMove(activeToken, horizontal, vertical);
+        if (typesDirectly()) session.moveCursor(horizontal, vertical);
         else controller.moveCursor(horizontal, vertical);
     }
 
     @Override public void onEnter() {
         if (typesDirectly()) {
             typer.beforeEnter();
-            onEditorAction(activeToken);
+            session.performAction();
         } else {
             controller.enter();
         }
@@ -313,106 +272,27 @@ public class KeyAppImeService extends InputMethodService
 
     private boolean isPrivate() { return forcedPrivate || manualPrivate; }
 
-    // ------------------------------------------------------- engine callbacks
+    // ------------------------------------------------------- the editor session
 
-    @Override public void onEdits(long token, Runnable edits) {
-        InputConnection connection = connection(token);
-        if (connection == null) return;
-        connection.beginBatchEdit();
-        try {
-            edits.run();
-        } finally {
-            connection.endBatchEdit();
-        }
+    @Override public InputConnection connection() { return getCurrentInputConnection(); }
+
+    /** The editor's action (search/send/next...) unless the field opts out, otherwise a newline. */
+    @Override public void performEditorAction() { sendKeyChar('\n'); }
+
+    @Override public void onComposingChanged(boolean composing) {
+        if (keyboard != null) keyboard.setComposing(composing);
+    }
+
+    @Override public void onEngineEdits() {
         // Only Latin keys that had to queue behind Japanese text end up here.
         if (!keyboard.mode().japanese) onTextChanged();
         typer.refresh();
     }
 
-    @Override public void onComposing(long token, String text, int cursor) {
-        InputConnection connection = connection(token);
-        if (connection == null || text.isEmpty() && !composing.isActive()) return;
-        int position = text.offsetByCodePoints(0, cursor);
-        if (!composing.show(text, position)) return;
-        keyboard.setComposing(composing.isActive());
-        InputConnectionOps.setComposingText(connection, text, cursor);
-        cache.composed(text, position);
-    }
-
-    @Override public void onCommit(long token, String text) {
-        InputConnection connection = connection(token);
-        if (connection == null) return;
-        connection.commitText(text, 1);
-        cache.inserted(text);
-        endComposing();
-    }
-
-    @Override public void onBackspace(long token) {
-        InputConnection connection = connection(token);
-        if (connection != null) cache.backspace(connection);
-    }
-
-    @Override public void onDeleteBefore(long token, int length) {
-        InputConnection connection = connection(token);
-        if (connection == null) return;
-        connection.deleteSurroundingText(length, 0);
-        cache.deleted(length);
-    }
-
-    @Override public void onDeleteRange(long token, DeleteRange range) {
-        InputConnection connection = connection(token);
-        if (connection == null) return;
-        InputConnectionOps.deleteRange(connection, range);
-        cache.drop();
-    }
-
-    @Override public void onFinishComposing(long token) {
-        InputConnection connection = connection(token);
-        if (connection == null || !composing.isActive()) return;
-        connection.finishComposingText();
-        endComposing();
-    }
-
-    private void endComposing() {
-        composing.end();
-        cache.finishedComposing();
-        if (keyboard != null) keyboard.setComposing(false);
-    }
-
-    @Override public void onEditorAction(long token) {
-        if (connection(token) == null) return;
-        // Performs the editor's action (search/send/next...) unless the field
-        // opts out, otherwise sends a newline.
-        sendKeyChar('\n');
-        cache.drop();
-    }
-
-    @Override public void onEditorCursorMove(long token, int horizontal, int vertical) {
-        InputConnection connection = connection(token);
-        if (connection == null) return;
-        if (profile.clampsCursorToText()) {
-            InputConnectionOps.moveCursorWithinText(
-                    connection, horizontal, vertical, profile.multiLine);
-        } else {
-            InputConnectionOps.sendCursorLeftRight(connection, horizontal);
-            InputConnectionOps.sendCursorUpDown(connection, vertical);
-        }
-    }
-
-    @Override public void onState(long token, ImeState next) {
-        if (token != activeToken || activeToken == 0) return;
-        state = next;
-        applyState(next);
-    }
-
-    private void applyState(ImeState next) {
+    @Override public void onEngineState(ImeState state) {
         if (keyboard == null) return;
-        keyboard.setEngineState(next.available, next.privateMode);
-        if (keyboard.mode().japanese) keyboard.setCandidates(next.candidates);
-    }
-
-    private InputConnection connection(long token) {
-        return token == activeToken && activeToken != 0 ? getCurrentInputConnection() : null;
+        keyboard.setEngineState(state.available, state.privateMode);
+        if (keyboard.mode().japanese) keyboard.setCandidates(state.candidates);
     }
 
     private void updateClipboardView() {
@@ -436,8 +316,6 @@ public class KeyAppImeService extends InputMethodService
         typer.onSuggestions(context, result);
     }
 
-    @Override public InputConnection connection() { return getCurrentInputConnection(); }
-
     @Override public boolean isLatinPanel() {
         return keyboard != null && !keyboard.mode().japanese && !keyboard.mode().clipboard;
     }
@@ -459,8 +337,8 @@ public class KeyAppImeService extends InputMethodService
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return;
         // Text the app does not show is not the start of a sentence.
-        keyboard.setShiftForAutoCaps(cache.isKnown(connection)
-                && EnglishTextRules.shouldAutoCapitalize(cache.before(connection)));
+        keyboard.setShiftForAutoCaps(session.text().isKnown(connection)
+                && EnglishTextRules.shouldAutoCapitalize(session.text().before(connection)));
     }
 
     // -------------------------------------------------------------- appearance

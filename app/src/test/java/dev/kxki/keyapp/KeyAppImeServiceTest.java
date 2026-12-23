@@ -25,16 +25,17 @@ import java.util.List;
 import dev.kxki.keyapp.clipboard.ClipboardCaptureController;
 import dev.kxki.keyapp.english.EnglishSuggester;
 import dev.kxki.keyapp.english.EnglishTyper;
-import dev.kxki.keyapp.ime.ComposingRegion;
 import dev.kxki.keyapp.ime.EditorTextCache;
 import dev.kxki.keyapp.ime.FakeEditor;
 import dev.kxki.keyapp.ime.ImeListener;
 import dev.kxki.keyapp.ime.TextEngine;
+import dev.kxki.keyapp.keyboard.EditorProfile;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 
 /** What the service makes of the selection reports an editor sends. */
 public final class KeyAppImeServiceTest {
     private static final String RESET = "resetComposition";
+    private static final long TOKEN = 2;
 
     private final List<String> calls = new ArrayList<>();
     /** Null for the tests that only look at what the engine is told. */
@@ -53,14 +54,17 @@ public final class KeyAppImeServiceTest {
                     calls.add(arguments == null ? method.getName()
                             : method.getName() + Arrays.toString(arguments));
                     Class<?> type = method.getReturnType();
-                    return type == long.class ? (Object) 2L : type == boolean.class ? (Object) true
+                    return type == long.class ? (Object) TOKEN : type == boolean.class ? (Object) true
                             : type == String.class ? "" : null;
                 });
-        cache = (EditorTextCache) field("cache").get(service);
+        EditorSession session = new EditorSession(service, listener -> engine);
+        cache = session.text();
+        field("session").set(service, session);
         field("controller").set(service, engine);
         field("typer").set(service, new EnglishTyper(service, cache,
                 new EnglishSuggester(context(), (context, result) -> {})));
-        field("activeToken").set(service, 1L);
+        session.start(null, EditorProfile.plainText(), false);
+        calls.clear();
     }
 
     private static Field field(String name) throws ReflectiveOperationException {
@@ -79,8 +83,8 @@ public final class KeyAppImeServiceTest {
 
     /** The composition starts at 5, and the editor has said so unless {@code late}. */
     private void compose(String text, boolean late) throws Exception {
-        cache.composed(text, text.length());
-        ((ComposingRegion) field("composing").get(service)).show(text, text.length());
+        if (editor == null) editor = new FakeEditor("12345");
+        ((EditorSession) field("session").get(service)).onComposing(TOKEN, text, text.length());
         int end = 5 + text.length();
         if (!late) report(end, 5, end);
         assertEquals(Collections.emptyList(), calls);
@@ -155,8 +159,8 @@ public final class KeyAppImeServiceTest {
         field("preferences").set(service, new FakePreferences().proxy);
         editor = new FakeEditor("");
         cache.reset(0, 0);
-        editor.connection().setComposingText("あい", 1);
         compose("あい", true);
+        assertEquals("あい", editor.composing());
 
         service.onStartInput(editorOf(InputType.TYPE_CLASS_TEXT), true);
         assertEquals("", editor.composing());

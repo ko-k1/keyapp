@@ -31,7 +31,6 @@ import java.util.Set;
 import dev.kxki.keyapp.clipboard.ClipboardCaptureController;
 import dev.kxki.keyapp.english.EnglishSuggester;
 import dev.kxki.keyapp.english.EnglishTyper;
-import dev.kxki.keyapp.ime.EditorTextCache;
 import dev.kxki.keyapp.ime.ImeTransport;
 import dev.kxki.keyapp.keyboard.KeyboardMode;
 
@@ -65,11 +64,11 @@ public final class ServiceInputTest {
         Selection.setSelection(text, 0);
         // No engine: kana are composed as they are.
         ImeTransport none = fake(ImeTransport.class, Collections.emptySet());
-        set("controller", new JapaneseImeController(
-                none, service, engineThread::add, Runnable::run));
-        Field cache = KeyAppImeService.class.getDeclaredField("cache");
-        cache.setAccessible(true);
-        set("typer", new EnglishTyper(service, (EditorTextCache) cache.get(service),
+        EditorSession session = new EditorSession(service, listener ->
+                new JapaneseImeController(none, listener, engineThread::add, Runnable::run));
+        set("session", session);
+        set("controller", session.engine());
+        set("typer", new EnglishTyper(service, session.text(),
                 new EnglishSuggester(context, (words, result) -> {})));
         set("clipboard", new ClipboardCaptureController(context));
         set("preferences", fake(SharedPreferences.class,

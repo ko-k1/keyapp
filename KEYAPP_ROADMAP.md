@@ -273,6 +273,13 @@ No P0 issue is confirmed by this static review.
 - **Remaining limitation:** expiry is checked when the keyboard starts or appears. While KeyApp is not used at all, an expired text stays in its private storage until then.
 - **Update:** clips stored by an older version count as copied at the first start of the new one.
 
+### KAI-20 — 2026-12-23 one owner for the composing text (refactor, no changed behavior)
+
+- **Status:** Done. `EditorSession` starts, moves and ends everything that knows about the composing text: the editor's region, the engine's composition and its token, `ComposingRegion`, `EditorTextCache` and the labels on the keyboard. Before, `KeyAppImeService` did that by hand in four places, and the rotation bug of KAI-18 was one that left a part out.
+- **Rule:** nothing but `EditorSession` calls `begin`, `abandon` or `resetComposition` of the engine, or writes composing text. `KeyAppImeService` routes keys, settings and the view.
+- **Check:** the service before and after got the same 183,000 random steps (keys, taps, reports, rotations, field changes, late engine answers) on the phone's framework, and every call to the editor was the same. The engine was the kana-only fallback; `EditorSessionTest` covers suggestions.
+- **Next to it:** `JapaneseImeController` and `KeyboardView` are still large; splitting them can wait until there is work to do in them.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline
