@@ -3,8 +3,9 @@ package dev.kxki.keyapp.keyboard;
 import android.view.MotionEvent;
 
 /**
- * Size and place of the keyboard inside its view, in dp, always kept within
- * the available room, plus dragging its borders in the resize screen.
+ * Size and place of the keyboard inside its view, in dp, plus dragging its
+ * borders in the resize screen. What is shown always fits the available room;
+ * what the user wanted is kept apart, for when there is more room again.
  */
 public final class KeyboardFrame {
     /** "As much as there is": no width was configured or measured yet. */
@@ -13,6 +14,8 @@ public final class KeyboardFrame {
     private static final float RESIZE_SLOP_DP = 28f;
 
     private final float density;
+    private ResizeGeometry.Frame wanted =
+            new ResizeGeometry.Frame(UNBOUNDED, DEFAULT_HEIGHT_DP, 0, 0);
     private int widthDp = UNBOUNDED;
     private int heightDp = DEFAULT_HEIGHT_DP;
     private int leftDp;
@@ -25,6 +28,7 @@ public final class KeyboardFrame {
     private float dragRawX;
     private float dragRawY;
     private ResizeGeometry.Frame dragStart;
+    private ResizeGeometry.Frame wantedAtDragStart;
 
     public KeyboardFrame(float density) { this.density = density; }
 
@@ -33,11 +37,13 @@ public final class KeyboardFrame {
     public int leftDp() { return leftDp; }
     public int bottomGapDp() { return bottomGapDp; }
 
+    /** The frame to remember: as configured, except for what was dragged. */
+    public ResizeGeometry.Frame wanted() { return wanted; }
+
     public void set(int width, int height, int left, int bottomGap) {
-        widthDp = Math.max(1, width);
-        heightDp = height;
-        leftDp = Math.max(0, left);
-        bottomGapDp = Math.max(0, bottomGap);
+        wanted = new ResizeGeometry.Frame(Math.max(1, width),
+                KeyboardGeometry.constrainHeight(height),
+                Math.max(0, left), Math.max(0, bottomGap));
         constrain();
     }
 
@@ -48,7 +54,10 @@ public final class KeyboardFrame {
     }
 
     private void constrain() {
-        heightDp = KeyboardGeometry.constrainHeight(heightDp);
+        widthDp = wanted.widthDp;
+        heightDp = wanted.heightDp;
+        leftDp = wanted.leftDp;
+        bottomGapDp = wanted.bottomGapDp;
         if (availableWidthDp != UNBOUNDED) {
             widthDp = KeyboardGeometry.constrainWidth(widthDp, availableWidthDp);
             leftDp = KeyboardGeometry.constrainLeft(leftDp, widthDp, availableWidthDp);
@@ -95,13 +104,13 @@ public final class KeyboardFrame {
     public boolean onTouch(MotionEvent event, int viewWidth, int screenWidth, int screenHeight) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                dragEdges = ResizeGeometry.detectEdges(event.getX(), event.getY(),
+                int edges = ResizeGeometry.detectEdges(event.getX(), event.getY(),
                         left(), right(viewWidth), bottom(), dp(RESIZE_SLOP_DP));
-                if (dragEdges == 0) return false;
+                if (edges == 0) return false;
                 dragPointer = event.getPointerId(0);
                 dragRawX = event.getRawX();
                 dragRawY = event.getRawY();
-                dragStart = new ResizeGeometry.Frame(widthDp, heightDp, leftDp, bottomGapDp);
+                startDrag(edges);
                 return false;
             case MotionEvent.ACTION_MOVE:
                 if (dragStart == null || event.findPointerIndex(dragPointer) < 0) return false;
@@ -117,7 +126,13 @@ public final class KeyboardFrame {
         }
     }
 
-    private void drag(int dxDp, int dyDp, int screenWidthDp, int screenHeightDp) {
+    void startDrag(int edges) {
+        dragEdges = edges;
+        dragStart = new ResizeGeometry.Frame(widthDp, heightDp, leftDp, bottomGapDp);
+        wantedAtDragStart = wanted;
+    }
+
+    void drag(int dxDp, int dyDp, int screenWidthDp, int screenHeightDp) {
         boolean bounded = availableHeightDp != UNBOUNDED;
         int maxRight = availableWidthDp == UNBOUNDED ? screenWidthDp : availableWidthDp;
         int maxHeight = !bounded ? KeyboardGeometry.MAX_HEIGHT_DP
@@ -127,7 +142,15 @@ public final class KeyboardFrame {
                 : Math.max(0, availableHeightDp - dragStart.heightDp);
         ResizeGeometry.Frame next = ResizeGeometry.applyDrag(dragEdges, dragStart, dxDp, dyDp,
                 Math.min(KeyboardGeometry.MIN_WIDTH_DP, maxRight), maxRight, maxHeight, maxGap);
-        set(next.widthDp, next.heightDp, next.leftDp, next.bottomGapDp);
+        set(dragged(dragStart.widthDp, next.widthDp, wantedAtDragStart.widthDp),
+                dragged(dragStart.heightDp, next.heightDp, wantedAtDragStart.heightDp),
+                dragged(dragStart.leftDp, next.leftDp, wantedAtDragStart.leftDp),
+                dragged(dragStart.bottomGapDp, next.bottomGapDp, wantedAtDragStart.bottomGapDp));
+    }
+
+    /** A border that did not move keeps the wanted value, which may not fit here. */
+    private static int dragged(int start, int next, int wantedAtStart) {
+        return next == start ? wantedAtStart : next;
     }
 
     private int pxToDp(float px) { return KeyboardGeometry.pxToDp(px, density); }
