@@ -1,6 +1,7 @@
 package dev.kxki.keyapp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -17,6 +18,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
+import dev.kxki.keyapp.clipboard.ClipboardCaptureController;
 import dev.kxki.keyapp.english.EnglishSuggester;
 import dev.kxki.keyapp.english.EnglishTyper;
 import dev.kxki.keyapp.ime.EditorTextCache;
@@ -57,6 +59,7 @@ public final class KeyAppImeServiceTest {
     private static Context context() {
         return new ContextWrapper(null) {
             @Override public Context getApplicationContext() { return this; }
+            @Override public Object getSystemService(String name) { return null; }
             @Override public File getFilesDir() { return new File("build/no-learned-words"); }
         };
     }
@@ -113,6 +116,14 @@ public final class KeyAppImeServiceTest {
         report(5, -1, -1);
         report(6, -1, -1);
         assertEquals(Collections.emptyList(), calls);
+    }
+
+    /** Copying after a password field closed is not private, and must reach the history. */
+    @Test public void privacyOfAPasswordFieldEndsWithIt() throws Exception {
+        field("clipboard").set(service, new ClipboardCaptureController(context()));
+        field("forcedPrivate").set(service, true);
+        service.onFinishInput();
+        assertFalse(field("forcedPrivate").getBoolean(service));
     }
 
     /** InputMethodService.onDestroy() still calls onFinishInput(). */

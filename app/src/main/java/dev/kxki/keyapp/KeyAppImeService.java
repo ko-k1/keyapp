@@ -159,6 +159,9 @@ public final class KeyAppImeService extends InputMethodService
         activeToken = 0;
         state = null;
         composingActive = false;
+        // The password field is gone; what is copied from now on is not private.
+        forcedPrivate = false;
+        clipboard.setPrivate(isPrivate());
         super.onFinishInput();
     }
 
