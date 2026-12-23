@@ -13,20 +13,29 @@ Record one row per device before judging typing quality or latency.
 ## Functional pass (repeat on each device)
 
 - [ ] Tap each 12-key center outputs the expected kana.
-- [ ] Flick up/down/left/right on あ・か・さ・た・な rows outputs the documented kana.
+- [ ] Flick up/down/left/right on あ・か・さ・た・な rows outputs the documented kana. や: up and left give ゆ, down gives よ.
 - [ ] Diagonal flicks resolve to the nearest documented direction without crash.
 - [ ] Tap-vs-flick boundary: small drifts stay tap, deliberate flicks convert.
 - [ ] Pointer cancel (incoming call, gesture nav) clears highlights; no stuck key.
 - [ ] Rapid alternating taps produce every kana in order.
+- [ ] Fast typing with both thumbs, the next key pressed before the last one is released: letters come out in the order they were pressed. Hold shift and tap a letter: one capital.
 - [ ] Candidate strip scrolls to the focused chip; tapping a chip commits it.
 - [ ] Kana + space, several times: the highlighted chip is always the word in the text and moves one chip per press; also in private mode and for a reading with a user-dictionary word.
 - [ ] Rotation / resize / multi-window keeps the keyboard measurable and tappable.
 - [ ] Backspace repeat deletes; directional delete ranges clear as labeled.
 - [ ] Password field shows private indicator; clipboard capture paused.
+- [ ] Copy text in private mode, switch it off, open the clipboard panel: the text is not there. Clear the history, hide and show the keyboard: it stays empty.
 - [ ] Airplane mode (offline) typing + conversion works; no network permission in manifest.
 - [ ] Split keyboard (Always, and Wide screens only in landscape): no key in the center gap, every key reachable, flick preview stays on screen, resize still works.
-- [ ] Field types pick the panel: number/phone → number pad, email/URL/password → English, chat field → last language; enter shows search/send/next where the app asks.
+- [ ] Field types pick the panel: number/phone/PIN → number pad, email/URL/password → English, chat field → last language; enter shows search/send/next where the app asks.
 - [ ] Tap elsewhere in the text while composing kana: the text stays where it was and the next kana starts a new composition.
+- [ ] Tap between two kana that are still underlined: the next kana appears there. Check in a native app and in a web page.
+- [ ] Type kana in a chat app and web chat and press the app's send button without committing: the next kana does not bring the sent text back.
+- [ ] Terminal (Termux): backspace deletes.
+- [ ] Cursor in the middle of a text, flick backspace to delete to the end: nothing crashes (Android 13 and older are the ones at risk).
+- [ ] Switch to another keyboard, or turn KeyApp off in the system settings, while a field is open: no crash message.
+- [ ] Android 14 or later: the setup screen opens and shows the right state. Android 15 or later: no status or navigation bar covers the setup and dictionary screens.
+- [ ] Landscape: open the resize screen and save without dragging; the keyboard keeps its size.
 - [ ] Expanded candidate list (⌄) covers only the keys and closes after choosing; works in landscape.
 - [ ] Hold backspace, slide away while it repeats, release: no extra or range delete.
 - [ ] Glass: the app shows blurred through the whole sheet including the navigation bar, top corners are round without a square behind them, navigation buttons stay visible in light and dark.

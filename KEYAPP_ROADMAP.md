@@ -181,6 +181,19 @@ No P0 issue is confirmed by this static review.
 - **Structure:** `ListExpansion` (state, pure) on `Spring` (pure, same motion at any refresh rate), `CandidateList` (grid over the keys, split from `CandidateBar`), `RecedingKeys` (keys fading behind the list; blurred on Android 12 and later). A list whose words were replaced folds away with its old words.
 - **Performance:** animations ran at half the refresh rate, because each frame posted a callback that only then invalidated; they now run at the full rate. A frame while pulling takes 4.0 ms (p95 7.7 ms) until the GPU is done, about the same as with the list at rest; the budget at 90 Hz is 11.1 ms. The blur by the system behind the window comes on top and is not included.
 
+### KAI-14 — 2026-12-23 review of likely logic bugs (record of changed behavior)
+
+- **Status:** Implemented; every fix has a regression test that fails without it, except the two layout flags, which are checked in the source (`SystemBarsTest`). Unit tests, touch tests and editor tests pass, the last two on the phone's framework without installing, and so do end-to-end runs of the service against the real Mozc library. Not yet tried by hand: see `docs/device-checklist.md`.
+- **Crashes fixed:**
+  - The service crashed when the system destroyed it with a field open: `onDestroy()` still ends the input, on executors that were already shut down.
+  - The setup screen crashed on Android 14 and later, where apps may no longer read the list of enabled keyboards from the settings.
+  - "Delete to end" with the cursor inside the text crashed the app being typed into on Android 13 and older (integer overflow).
+- **Privacy defect fixed:** private mode only skipped a clip when it arrived. The next time the keyboard showed, the clip was read from the system clipboard and saved; "clear" brought the newest clip back the same way. The time stamp of such a clip is now remembered.
+- **Composition:** an app that clears its field ends the composition instead of getting the old kana back with the next key. A tap inside the composing text moves the engine's cursor as well. `ComposingRegion` (pure) tells both from the late echoes of our own edits.
+- **Touch:** overlapping presses are typed in the order they were pressed, not released, so a letter tapped while shift is held is a capital. A tap on the bar picks the word that was pressed, or nothing if it is gone by the time the finger lifts.
+- **English:** a typo with a confident correction is no longer learned as a word by repeating it; undoing a correction or tapping the quoted word still teaches it. `I'` offers `I'm` instead of `I'M`. A picked word uses up one-shot shift. Where an app hides its text nothing is capitalised or suggested, and one missing answer no longer switches the text cache off for the whole field.
+- **Fields and screens:** flicking や up gives ゆ (was よ; left still gives ゆ, down よ). PIN fields open the number pad. Editors without text of their own (terminals) get the backspace key. The resize screen no longer saves the size it had to squeeze the keyboard to. Setup and dictionary screens stay clear of the system bars.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline
