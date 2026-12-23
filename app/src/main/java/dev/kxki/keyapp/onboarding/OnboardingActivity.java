@@ -87,6 +87,7 @@ public final class OnboardingActivity extends Activity {
         root.addView(done);
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
         scroll.addView(root);
         setContentView(scroll);
     }
