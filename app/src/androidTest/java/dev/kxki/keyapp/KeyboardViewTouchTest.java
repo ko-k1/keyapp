@@ -60,7 +60,8 @@ public final class KeyboardViewTouchTest {
         });
     }
 
-    @Test public void overlappingKeysDispatchOnceInEitherReleaseOrder() {
+    /** Fast typing overlaps: the order of the presses counts, not that of the releases. */
+    @Test public void overlappingKeysTypeOnceInTheOrderTheyWerePressed() {
         float[] q = qCenter();
         float[] w = firstRowCenter(1);
 
@@ -69,7 +70,39 @@ public final class KeyboardViewTouchTest {
 
         action.rawTexts.clear();
         overlap(q, w, 1);
-        assertEquals(Arrays.asList("w", "q"), action.rawTexts);
+        assertEquals(Arrays.asList("q", "w"), action.rawTexts);
+    }
+
+    @Test public void aLetterTappedWhileShiftIsHeldIsACapital() {
+        overlap(thirdRowCenter(0), qCenter(), 1);
+        assertEquals(Arrays.asList("Q"), action.rawTexts);
+        assertFalse(view.mode().shifted);
+    }
+
+    @Test public void aHeldPanelKeySwitchesOnlyWhenReleased() {
+        overlap(japaneseKeyCenter(), qCenter(), 1);
+        assertEquals(Arrays.asList("q"), action.rawTexts);
+        assertEquals(0, action.kanas.size());
+        assertTrue(view.mode().japanese);
+    }
+
+    /** New suggestions may arrive between touching a word and lifting the finger. */
+    @Test public void aTapPicksTheWordThatWasPressed() {
+        ImeCandidate help = new ImeCandidate(1, "help", "", false);
+        ImeCandidate hello = new ImeCandidate(0, "hello", "", false);
+        ImeCandidate held = new ImeCandidate(2, "held", "", false);
+        float[] middle = {WIDTH / 2f, dp(20)};
+        onMain(() -> view.setCandidates(Arrays.asList(help, hello, held)));
+        touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{middle});
+        onMain(() -> view.setCandidates(Arrays.asList(hello, held, help)));
+        touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{middle});
+        assertEquals(0, action.candidateId);
+
+        action.candidateId = -1;
+        touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{middle});
+        onMain(() -> view.setCandidates(Arrays.asList(help, hello)));
+        touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{middle});
+        assertEquals("the pressed word is gone", -1, action.candidateId);
     }
 
     @Test public void gapMidpointsHitKeysButOuterMarginDoesNot() {

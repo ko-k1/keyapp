@@ -2,6 +2,8 @@ package dev.kxki.keyapp.keyboard;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import dev.kxki.keyapp.ime.ImeCandidate;
@@ -9,10 +11,23 @@ import dev.kxki.keyapp.ime.ImeCandidate;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
 public final class CandidateStripTest {
+    /** Suggestions that arrive while the finger is down must not change the choice. */
+    @Test public void aPressedCandidateIsFoundAgainOrGone() {
+        ImeCandidate pressed = new ImeCandidate(1, "hello", "", false);
+        ImeCandidate moved = new ImeCandidate(0, "hello", "", false);
+        ImeCandidate other = new ImeCandidate(1, "help", "", false);
+        ImeCandidate twin = new ImeCandidate(1, "hello", "", true);
+        assertSame(moved, CandidateStrip.find(Arrays.asList(other, moved), pressed));
+        assertSame(twin, CandidateStrip.find(Arrays.asList(moved, twin), pressed));
+        assertNull(CandidateStrip.find(Collections.singletonList(other), pressed));
+        assertNull(CandidateStrip.find(Collections.emptyList(), pressed));
+    }
+
     private static List<ImeCandidate> items(boolean... focused) {
         List<ImeCandidate> out = new ArrayList<>();
         for (int i = 0; i < focused.length; i++) {

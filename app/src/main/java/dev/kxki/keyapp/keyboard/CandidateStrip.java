@@ -23,6 +23,22 @@ public final class CandidateStrip {
         return true;
     }
 
+    /**
+     * The candidate that was {@code pressed}, as it is offered now: new
+     * suggestions can arrive while the finger is down.
+     *
+     * @return null when it is gone; whatever took its place was not chosen
+     */
+    public static ImeCandidate find(List<ImeCandidate> source, ImeCandidate pressed) {
+        ImeCandidate found = null;
+        for (ImeCandidate candidate : source) {
+            if (!candidate.value.equals(pressed.value)) continue;
+            if (candidate.id == pressed.id) return candidate;
+            if (found == null) found = candidate;
+        }
+        return found;
+    }
+
     public static int focusedId(List<ImeCandidate> source) {
         int index = focusedIndex(source);
         return index < 0 ? Integer.MIN_VALUE : source.get(index).id;
