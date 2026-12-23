@@ -6,6 +6,7 @@ public final class PrefsKeys {
     public static final String MANUAL_PRIVATE = "manual_private";
     public static final String KEY_GAP = "key_gap";
     public static final String KEY_RADIUS = "key_radius";
+    public static final String KEY_TEXT_SCALE = "key_text_scale";
     public static final String FLICK_PREVIEW = "flick_preview";
     public static final String HAPTIC_ENABLED = "haptic_enabled";
     public static final String KEY_FADE_ENABLED = "key_fade_enabled";

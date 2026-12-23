@@ -210,6 +210,7 @@ public final class KeyboardView extends View {
         if (value.equals(settings)) return;
         settings = value;
         setKeyStyle(value.keyGapDp, value.keyRadiusDp);
+        setTextScale(value.textScalePercent);
         setFlickPreviewEnabled(value.flickPreview);
         setKeyFadeEnabled(value.keyFade);
         setHapticEnabled(value.haptics);
@@ -222,6 +223,12 @@ public final class KeyboardView extends View {
         keyGapDp = KeyboardGeometry.clamp(gapDp, 0, KeyboardSettings.MAX_KEY_GAP_DP);
         keyRadiusDp = KeyboardGeometry.clamp(radiusDp, 0, KeyboardSettings.MAX_KEY_RADIUS_DP);
         clearFades();
+        invalidateKeys();
+    }
+
+    /** Size of the key labels on every panel, in percent of the designed size. */
+    public void setTextScale(int percent) {
+        keyPainter.setTextScale(percent);
         invalidateKeys();
     }
 

@@ -123,6 +123,15 @@ public final class KeyboardPrefsRepository {
         }
     };
 
+    public static final IntSetting KEY_TEXT_SCALE_SETTING = new IntSetting() {
+        @Override public int get(SharedPreferences preferences, int defValue) {
+            return preferences.getInt(PrefsKeys.KEY_TEXT_SCALE, defValue);
+        }
+        @Override public void set(SharedPreferences preferences, int value) {
+            preferences.edit().putInt(PrefsKeys.KEY_TEXT_SCALE, value).apply();
+        }
+    };
+
     public static SplitMode splitMode(SharedPreferences preferences) {
         return SplitMode.fromPref(preferences.getString(PrefsKeys.SPLIT_MODE, null));
     }
@@ -212,6 +221,8 @@ public final class KeyboardPrefsRepository {
         return new KeyboardSettings(
                 keyGap(preferences, KeyboardSettings.DEFAULT_KEY_GAP_DP),
                 keyRadius(preferences, KeyboardSettings.DEFAULT_KEY_RADIUS_DP),
+                KEY_TEXT_SCALE_SETTING.get(
+                        preferences, KeyboardSettings.DEFAULT_TEXT_SCALE_PERCENT),
                 flickPreview(preferences, true),
                 keyFadeEnabled(preferences, true),
                 hapticEnabled(preferences, true),

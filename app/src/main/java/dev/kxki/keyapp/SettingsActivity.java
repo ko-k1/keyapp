@@ -102,6 +102,10 @@ public final class SettingsActivity extends Activity {
                 KeyboardPrefsRepository::setHapticEnabled);
         addSwitch(R.string.key_fade, KeyboardPrefsRepository.keyFadeEnabled(preferences, true),
                 KeyboardPrefsRepository::setKeyFadeEnabled);
+        addSlider(R.string.key_text_size, KeyboardPrefsRepository.KEY_TEXT_SCALE_SETTING,
+                KeyboardSettings.DEFAULT_TEXT_SCALE_PERCENT,
+                KeyboardSettings.MIN_TEXT_SCALE_PERCENT,
+                KeyboardSettings.MAX_TEXT_SCALE_PERCENT);
         addSlider(R.string.key_spacing, KeyboardPrefsRepository.KEY_GAP_SETTING,
                 KeyboardSettings.DEFAULT_KEY_GAP_DP, 0, KeyboardSettings.MAX_KEY_GAP_DP);
         addSlider(R.string.key_roundness, KeyboardPrefsRepository.KEY_RADIUS_SETTING,

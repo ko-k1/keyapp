@@ -65,6 +65,14 @@ public final class KeyboardModeTest {
         assertTrue(clip.onPanelKey("#clip").isFlickEntry());
     }
 
+    @Test public void twelveKeyPanelsAreKanaAndNumbersOnly() {
+        assertTrue(KeyboardMode.japaneseKana().isTwelveKey());
+        assertTrue(KeyboardMode.japaneseNumbers().isTwelveKey());
+        assertFalse(KeyboardMode.english().isTwelveKey());
+        assertFalse(KeyboardMode.symbolPanel().isTwelveKey());
+        assertFalse(KeyboardMode.japaneseKana().withClipboard(true).isTwelveKey());
+    }
+
     @Test public void panelKeyDetection() {
         assertTrue(KeyboardMode.isPanelKey("#sym"));
         assertFalse(KeyboardMode.isPanelKey("#del"));

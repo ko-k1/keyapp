@@ -30,6 +30,7 @@ Record one row per device before judging typing quality or latency.
 - [ ] Hold backspace, slide away while it repeats, release: no extra or range delete.
 - [ ] Glass: the app shows blurred through the whole sheet including the navigation bar, top corners are round without a square behind them, navigation buttons stay visible in light and dark.
 - [ ] Battery saver (or "Allow window-level blurs" off in developer options) turns the sheet solid at once; back on, glass returns.
+- [ ] Key text size slider at 70 and 130: labels on the English, kana, number, symbol and clipboard panels change size and stay inside their keys, also on a keyboard of minimum height and while flicking.
 - [ ] Theme setting and system dark mode switch the open keyboard; transparency slider at 0 and 100 stays readable over a white and a black app.
 - [ ] English: three suggestions follow typing; choosing one adds a space, a period after it removes the space; no suggestions in password, email and URL fields.
 - [ ] Auto-correct on: `teh` + space gives `the`, backspace restores `teh`, and it is not corrected again.

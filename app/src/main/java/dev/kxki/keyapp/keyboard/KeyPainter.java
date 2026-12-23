@@ -42,6 +42,8 @@ public final class KeyPainter {
 
     private GlassPalette palette;
     private float radius;
+    private boolean twelveKey;
+    private int textScalePercent = KeyboardSettings.DEFAULT_TEXT_SCALE_PERCENT;
     private Face[] faces = new Face[0];
 
     public KeyPainter(float density) {
@@ -58,10 +60,19 @@ public final class KeyPainter {
                 KeyboardTheme.withAlpha(next.glow, 0), Shader.TileMode.CLAMP));
     }
 
-    /** Prepares {@code keys} for drawing. Call after any change of keys, mode or palette. */
+    /** Takes effect with the next {@link #setKeys}. */
+    public void setTextScale(int percent) {
+        textScalePercent = KeyboardSettings.clampTextScale(percent);
+    }
+
+    /**
+     * Prepares {@code keys} for drawing. Call after any change of keys, mode, palette or
+     * text scale.
+     */
     public void setKeys(List<KeyLayout.Key> keys, KeyboardMode mode, boolean accentReturn,
             float radiusPx) {
         radius = radiusPx;
+        twelveKey = mode.isTwelveKey();
         faces = new Face[keys.size()];
         for (int i = 0; i < faces.length; i++) {
             Face face = new Face();
@@ -118,8 +129,9 @@ public final class KeyPainter {
             face.label = "";
             return;
         }
-        face.textSize = dp(label.codePointCount(0, label.length()) > 1
-                ? KeyboardTheme.KEY_LABEL_SMALL_DP : KeyboardTheme.KEY_LABEL_DP);
+        // Large text on a low keyboard must not grow out of the key's top and bottom.
+        face.textSize = Math.min(face.key.height(),
+                labelSize(label.codePointCount(0, label.length()) == 1));
         text.setTextSize(face.textSize);
         float width = text.measureText(label);
         if (width > available) {
@@ -199,7 +211,7 @@ public final class KeyPainter {
         int[] motion = FlickSlide.motion(from, to);
         float travelX = key.width() * 0.6f;
         float travelY = key.height() * 0.6f;
-        text.setTextSize(dp(KeyboardTheme.KEY_LABEL_DP + 3));
+        text.setTextSize(Math.min(key.height(), labelSize(true) + scaled(3)));
         float y = key.centerY() + baseline(text);
         if (progress < 1f && from != to) {
             text.setColor(KeyboardTheme.withAlpha(palette.label, Math.round(255 * (1f - progress))));
@@ -217,7 +229,7 @@ public final class KeyPainter {
     private void drawFlickHints(Canvas canvas, KeyLayout.Key key, String[] labels) {
         float inset = dp(10);
         text.setColor(palette.flickHint);
-        text.setTextSize(dp(KeyboardTheme.KEY_LABEL_MIN_DP + 3));
+        text.setTextSize(scaled(KeyboardTheme.KEY_LABEL_MIN_DP + 3));
         float baseline = baseline(text);
         for (int i = 1; i < labels.length && i < 5; i++) {
             canvas.drawText(labels[i],
@@ -245,6 +257,12 @@ public final class KeyPainter {
     }
 
     static float baseline(Paint paint) { return -(paint.ascent() + paint.descent()) / 2f; }
+
+    private float labelSize(boolean oneCharacter) {
+        return dp(KeyboardTheme.keyLabelDp(twelveKey, oneCharacter, textScalePercent));
+    }
+
+    private float scaled(float value) { return dp(value) * textScalePercent / 100f; }
 
     private float dp(float value) { return value * density; }
 }

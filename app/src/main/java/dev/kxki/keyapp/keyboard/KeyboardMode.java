@@ -50,6 +50,11 @@ public final class KeyboardMode {
         return japanese && !symbols && !numberMode && !clipboard;
     }
 
+    /** A Japanese 12-key panel is visible: kana or numbers. */
+    public boolean isTwelveKey() {
+        return japanese && !symbols && !clipboard;
+    }
+
     /** Raw English QWERTY: auto-caps and letter long-press apply here only. */
     public boolean isEnglishPanel() {
         return !japanese && !symbols && !numberMode && !clipboard;
@@ -57,7 +62,7 @@ public final class KeyboardMode {
 
     /** Backspace flick ranges apply on the Japanese panels (kana and numbers). */
     public boolean isBackspaceFlickEnabled() {
-        return japanese && !symbols && !clipboard;
+        return isTwelveKey();
     }
 
     /** Space converts (instead of inserting a space) only on Japanese panels. */

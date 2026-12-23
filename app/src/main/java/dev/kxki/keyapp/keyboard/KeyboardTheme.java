@@ -30,9 +30,20 @@ public final class KeyboardTheme {
 
     public static final float KEY_LABEL_DP = 21f;
     public static final float KEY_LABEL_SMALL_DP = 15f;
+    /** Kana fill their em box, so the 12-key panels need less than Latin letters. */
+    public static final float TWELVE_KEY_LABEL_DP = 19f;
+    public static final float TWELVE_KEY_LABEL_SMALL_DP = 14f;
     public static final float KEY_LABEL_MIN_DP = 9f;
     public static final float CANDIDATE_TEXT_DP = 17f;
     public static final float ANNOTATION_TEXT_DP = 10f;
+
+    /** Size of a one-character or a longer key label, before it is fitted to its key. */
+    public static float keyLabelDp(boolean twelveKey, boolean oneCharacter, int scalePercent) {
+        float size = twelveKey
+                ? (oneCharacter ? TWELVE_KEY_LABEL_DP : TWELVE_KEY_LABEL_SMALL_DP)
+                : (oneCharacter ? KEY_LABEL_DP : KEY_LABEL_SMALL_DP);
+        return size * scalePercent / 100f;
+    }
 
     /** Alpha left of {@code color} when a release fade is at {@code progress} in [0, 1]. */
     public static int fadeAlpha(int color, float progress) {
