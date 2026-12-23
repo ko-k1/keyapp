@@ -19,6 +19,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -91,7 +92,7 @@ public final class EnglishSuggester {
     }
 
     /** Loads the model ahead of the first key. */
-    public void warmUp() { worker.execute(this::open); }
+    public void warmUp() { run(this::open); }
 
     /**
      * Asks for suggestions; the listener hears back only about the newest request.
@@ -101,7 +102,7 @@ public final class EnglishSuggester {
     public void request(WordContext context, boolean capitalize, boolean personal) {
         Request request = new Request(context, capitalize, personal);
         awaited = request;
-        if (newest.getAndSet(request) == null) worker.execute(this::answerNewest);
+        if (newest.getAndSet(request) == null) run(this::answerNewest);
     }
 
     /** Drops the answer to any earlier request. */
@@ -109,14 +110,14 @@ public final class EnglishSuggester {
 
     /** Records a word the user finished. The caller checks that learning is allowed. */
     public void learn(String previous, String word) {
-        worker.execute(() -> {
+        run(() -> {
             if (open()) personal.learn(canonical(previous), canonical(word));
         });
     }
 
     /** The user insisted on this spelling: treat it as a word from now on. */
     public void trust(String word) {
-        worker.execute(() -> {
+        run(() -> {
             if (!open()) return;
             for (int i = personal.count(word); i < PersonalLexicon.TRUSTED_USES; i++) {
                 personal.learn(null, word);
@@ -125,12 +126,21 @@ public final class EnglishSuggester {
     }
 
     /** Writes newly learned words to disk. */
-    public void save() { worker.execute(this::write); }
+    public void save() { run(this::write); }
 
+    /** Saves and ends the worker; every later call does nothing. */
     public void close() {
         cancel();
         save();
         if (worker instanceof ExecutorService) ((ExecutorService) worker).shutdown();
+    }
+
+    private void run(Runnable step) {
+        try {
+            worker.execute(step);
+        } catch (RejectedExecutionException closed) {
+            // The keyboard is going away; close() has saved already.
+        }
     }
 
     /** Forgets everything learned, in this process and on disk. */
