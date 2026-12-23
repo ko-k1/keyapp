@@ -454,12 +454,20 @@ public final class EnglishPredictor {
 
     /** Follows the user's capitals: "Hel" gives "Hello", "HEL" gives "HELLO". */
     static String matchCase(String word, String typed, boolean capitalize) {
-        if (typed.length() > 1 && typed.equals(typed.toUpperCase(Locale.ROOT))
-                && !typed.equals(typed.toLowerCase(Locale.ROOT))) {
-            return word.toUpperCase(Locale.ROOT);
-        }
+        if (isAllCaps(typed)) return word.toUpperCase(Locale.ROOT);
         boolean capital = typed.isEmpty() ? capitalize : Character.isUpperCase(typed.charAt(0));
         if (!capital || !word.equals(word.toLowerCase(Locale.ROOT))) return word;
         return Character.toUpperCase(word.charAt(0)) + word.substring(1);
+    }
+
+    /** One capital says nothing yet: "I'" is on its way to "I'm". */
+    private static boolean isAllCaps(String typed) {
+        int capitals = 0;
+        for (int i = 0; i < typed.length(); i++) {
+            char c = typed.charAt(i);
+            if (Character.isLowerCase(c)) return false;
+            if (Character.isUpperCase(c)) capitals++;
+        }
+        return capitals > 1;
     }
 }

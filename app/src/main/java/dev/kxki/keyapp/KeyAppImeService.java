@@ -429,6 +429,8 @@ public final class KeyAppImeService extends InputMethodService
 
     @Override public boolean isShifted() { return keyboard != null && keyboard.mode().shifted; }
 
+    @Override public void releaseShift() { if (keyboard != null) keyboard.releaseShift(); }
+
     @Override public void showSuggestions(List<ImeCandidate> suggestions) {
         if (keyboard != null && !keyboard.mode().japanese) keyboard.setCandidates(suggestions);
     }
