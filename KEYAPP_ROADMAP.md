@@ -282,7 +282,7 @@ No P0 issue is confirmed by this static review.
 
 ### KAI-21 — 2026-12-23 the source archive is out of git
 
-- **Status:** Done. `keyapp-source.zip` held a second copy of the tracked source, and every commit that changed source stored a new one of up to 36 MB: 24 versions, 588 of 659 MB of history. Git ignores it now, and CI no longer checks it. `scripts/sync-source-archive.sh` still writes it when a copy without git is wanted.
+- **Status:** Done. `keyapp-source.zip` held a second copy of the tracked source and had to be rebuilt with every commit that changed source. Its 24 versions are 57 of the 109 MB of a clone, and 588 MB in a working repository that git has not packed yet. Git ignores it now, and CI no longer checks it. `scripts/sync-source-archive.sh` still writes it when a copy without git is wanted.
 - **Left as it is:** the old versions stay in the history, so a clone does not get smaller. Removing them means rewriting history and a force-push.
 
 ## Roadmap sequence
