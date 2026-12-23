@@ -1,10 +1,10 @@
 package com.google.android.apps.inputmethod.libs.mozc.session;
 
 /** Exact JNI class name registered by Mozc's Android libmozc.so. */
-public final class MozcJNI {
+public final class MozcJni {
     private static boolean loaded;
 
-    private MozcJNI() {}
+    private MozcJni() {}
 
     public static synchronized void load() {
         if (loaded) return;

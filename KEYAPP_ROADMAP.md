@@ -194,6 +194,29 @@ No P0 issue is confirmed by this static review.
 - **English:** a typo with a confident correction is no longer learned as a word by repeating it; undoing a correction or tapping the quoted word still teaches it. `I'` offers `I'm` instead of `I'M`. A picked word uses up one-shot shift. Where an app hides its text nothing is capitalised or suggested, and one missing answer no longer switches the text cache off for the whole field.
 - **Fields and screens:** flicking や up gives ゆ (was よ; left still gives ゆ, down よ). PIN fields open the number pad. Editors without text of their own (terminals) get the backspace key. The resize screen no longer saves the size it had to squeeze the keyboard to. Setup and dictionary screens stay clear of the system bars.
 
+### KAI-15 — 2026-12-23 Mozc update and larger dictionary (record of changed behavior)
+
+- **Status:** Implemented. Unit tests, the androidTest classes and end-to-end runs of the controller and the service pass on the phone's own runtime with the library and data taken from the built APK, including a profile written by the old library. Not yet installed and tried by hand.
+- **Engine:** Mozc `7f1973b` (2026-07-09) → `e5f1494` (2026-10-28), the artifact of Google's own CI run named in the manifest. Not the newest: on 2026-10-30 Mozc removed the particles offered after a word (学校 → の, を, が), for a next-word model that the open-source version does not have. With the newest engine 4 of 18 common words were followed by suggestions, with this one 18 of 18, as before. The changes left out are mostly cleanup and hardening against damaged data. `MozcInstallationTest` checks for the particles, so the next update cannot lose them unnoticed.
+- **Mozc's dictionary:** `12158a2` (2026-12-22), i.e. the Q3 2026 words and costs and the tuned phrase boundaries. The bonus for left-out particles that newer engines have by default is switched on in the request. Together this converts all test sets below exactly as well as the newest engine does.
+- **Added words:** 485,059 from the Mozc UT dictionaries (personal names, place names, SudachiDict; permissive licenses, see `NOTICE.txt`). Only words with a reading of four or more kana that are the title of a Japanese Wikipedia article. `mozc.data` grows from 19 to 27 MB. Built by `scripts/build-mozc-data.sh`; built from Google's newest revision without the added words, the file equals Google's bit for bit.
+- **Quality** (first candidate right after typing, %):
+
+  | Test set | Old | New engine and data | + selected UT words (shipped) | + all UT words |
+  |---|---|---|---|---|
+  | AJIMEE-Bench, 200 hard sentences | 50.5 | 53.0 | **55.0** | 54.5 |
+  | Names and terms, 120 (own list) | 85.0 | 85.8 | **95.8** | 95.8 |
+  | Anthy corpus.1, 1,668 sentences | 64.5 | 65.0 | **65.0** | 65.0 |
+  | Mozc's own evaluation, 306 | 69.3 | 75.8 | **75.8** | 76.5 |
+  | Everyday words, 177 | 94.9 | 95.5 | **95.5** | 94.4 |
+  | Everyday sentences, 28 | 75.0 | 78.6 | **78.6** | 78.6 |
+  | `mozc.data` | 19 MB | 19 MB | **27 MB** | 46 MB |
+
+  Mozc's own evaluation is what its developers tune against, so it flatters the update. AJIMEE-Bench is made from Wikipedia sentences, which favors words picked by Wikipedia titles a little.
+- **Looked at and not taken:** `fcitx/mozc` has the same converter, predictor and dictionary as Google's (identical source trees). All UT words, which adds the vocabulary taken from Wikipedia (CC BY-SA) and the short readings: larger, no better on names and slightly worse on everyday words. Sending the text before the cursor to Mozc gained 1 sentence of 200, not worth reading more of the user's text.
+- **User words:** Mozc dropped the import command. The words are now written to the engine's `user_dictionary.db`, followed by a reload that is waited for (under 10 ms with 201 words), so a private field has none of them from the first key. A reload also reads the learned history again, therefore unsaved learning is saved first.
+- **Known limit, not new:** Google's `libmozc.so` needs unwinder symbols that Android's libc has since Android 11. On Android 8 to 10 it most likely does not load and KeyApp stays kana-only; found by reading the symbols, not tried on such a device.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline

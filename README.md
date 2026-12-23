@@ -17,9 +17,14 @@ Offline Android keyboard with raw US QWERTY and Japanese 12-key flick input.
 - Safe kana-only entry when Mozc assets are unavailable
 
 No network permission or runtime download is used. Mozc is pinned to
-`7f1973ba0ee6c94483253ecfa70ff33dd084d5c3`. On an x86_64 Linux builder,
+`e5f1494923a0a624d01f19c50d57bbdfa03ea5ba`, with the dictionary of
+`12158a2d9f822f9ce259e8bd95925b6d886654f0` (newer engines no longer offer
+particles after a word). The dictionary is extended with
+485,000 names and terms from the Mozc UT dictionaries (sources and licenses in
+`app/src/main/assets/NOTICE.txt`). On an x86_64 Linux builder,
 run `scripts/refresh-mozc-prebuilts.sh` to rebuild and verify `libmozc.so`
-and `mozc.data` before normal distribution builds.
+and `mozc.data` before normal distribution builds. The data alone also builds
+on arm64, with `scripts/build-mozc-data.sh`.
 
 The English model `app/src/main/assets/english/en_US.model` is built by
 `scripts/build-english-model.py`; its header names the input files, their

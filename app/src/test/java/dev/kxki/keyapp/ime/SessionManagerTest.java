@@ -8,6 +8,8 @@ import org.junit.Test;
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands.Input.CommandType;
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoConfig;
+import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionary;
+import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage;
 
 import dev.kxki.keyapp.userdict.UserDictionaryEntry;
 
@@ -19,16 +21,29 @@ public final class SessionManagerTest {
     private static final List<UserDictionaryEntry> WORDS =
             Collections.singletonList(new UserDictionaryEntry("きーあぷ", "KeyApp"));
 
-    /** Like Mozc, remembers only the request given to SET_REQUEST. */
+    /**
+     * Like Mozc, remembers only the request given to SET_REQUEST, and reads the
+     * user dictionary, and the learned history with it, only on a reload.
+     */
     private static final class Engine implements ImeTransport {
         final List<ProtoCommands.Input> inputs = new ArrayList<>();
         boolean refuseRequests;
         boolean incognito;
+        boolean refuseDictionary;
+        UserDictionaryStorage written = UserDictionaryStorage.getDefaultInstance();
+        UserDictionaryStorage loaded = written;
+        int unsaved;
+        int lost;
         ProtoConfig.Config config = ProtoConfig.Config.getDefaultInstance();
 
         @Override public boolean open() { return true; }
         @Override public boolean isAvailable() { return true; }
         @Override public boolean clearLearning() { return true; }
+        @Override public boolean writeUserDictionary(UserDictionaryStorage dictionary) {
+            if (refuseDictionary) return false;
+            written = dictionary;
+            return true;
+        }
         @Override public String error() { return ""; }
 
         @Override public ProtoCommands.Command evaluate(ProtoCommands.Command command) {
@@ -49,7 +64,16 @@ public final class SessionManagerTest {
                 case SET_CONFIG:
                     config = input.getConfig();
                     break;
+                case RELOAD_AND_WAIT:
+                    loaded = written;
+                    lost += unsaved;
+                    unsaved = 0;
+                    break;
+                case SYNC_DATA:
+                    unsaved = 0;
+                    break;
                 case SEND_KEY:
+                    if (!incognito) unsaved++;
                     output.setResult(ProtoCommands.Result.newBuilder()
                             .setType(ProtoCommands.Result.ResultType.STRING).setValue("x"));
                     break;
@@ -65,11 +89,12 @@ public final class SessionManagerTest {
             return count;
         }
 
-        ProtoCommands.Input last(CommandType type) {
-            for (int i = inputs.size() - 1; i >= 0; i--) {
-                if (inputs.get(i).getType() == type) return inputs.get(i);
+        List<UserDictionary.Entry> words() {
+            List<UserDictionary.Entry> words = new ArrayList<>();
+            for (UserDictionary dictionary : loaded.getDictionariesList()) {
+                words.addAll(dictionary.getEntriesList());
             }
-            throw new AssertionError("Missing " + type);
+            return words;
         }
     }
 
@@ -79,8 +104,20 @@ public final class SessionManagerTest {
     @Test public void aFieldThatStartsPrivateIsPrivateInTheEngine() {
         assertTrue(sessions.ensureSession(1, true, () -> WORDS));
         assertTrue(engine.incognito);
-        assertEquals("", engine.last(CommandType.IMPORT_USER_DICTIONARY)
-                .getUserDictionaryImportData().getData());
+        assertTrue(engine.words().isEmpty());
+    }
+
+    @Test public void leftOutParticlesAreExpectedInEveryField() {
+        assertTrue(sessions.ensureSession(1, false, () -> WORDS));
+        assertTrue(sessions.applyPrivacy(true, WORDS));
+        int requests = 0;
+        for (ProtoCommands.Input input : engine.inputs) {
+            if (input.getType() != CommandType.SET_REQUEST) continue;
+            requests++;
+            assertEquals(1000, input.getRequest().getDecoderExperimentParams()
+                    .getParticleOmissionTransitionCostBonus());
+        }
+        assertEquals(2, requests);
     }
 
     @Test public void theNextNormalFieldLearnsAgain() {
@@ -88,8 +125,11 @@ public final class SessionManagerTest {
         sessions.deleteSession();
         assertTrue(sessions.ensureSession(2, false, () -> WORDS));
         assertFalse(engine.incognito);
-        assertTrue(engine.last(CommandType.IMPORT_USER_DICTIONARY)
-                .getUserDictionaryImportData().getData().contains("きーあぷ\tKeyApp\t"));
+        assertEquals(1, engine.words().size());
+        UserDictionary.Entry word = engine.words().get(0);
+        assertEquals("きーあぷ", word.getKey());
+        assertEquals("KeyApp", word.getValue());
+        assertEquals(UserDictionary.PosType.NOUN, word.getPos());
     }
 
     @Test public void withoutConfirmedPrivacyThereIsNoSession() {
@@ -107,8 +147,29 @@ public final class SessionManagerTest {
         assertEquals(1, engine.count(CommandType.GET_CONFIG));
         assertEquals(1, engine.count(CommandType.SET_CONFIG));
         assertEquals(1, engine.count(CommandType.SET_REQUEST));
-        assertEquals(1, engine.count(CommandType.IMPORT_USER_DICTIONARY));
+        assertEquals(1, engine.count(CommandType.RELOAD_AND_WAIT));
         assertEquals(ProtoConfig.Config.SessionKeymap.MOBILE, engine.config.getSessionKeymap());
+    }
+
+    @Test public void turningPrivateTakesTheWordsAwayAndKeepsWhatWasLearned() {
+        sessions.ensureSession(1, false, () -> WORDS);
+        sessions.insert("か");
+        assertTrue(sessions.applyPrivacy(true, WORDS));
+        assertTrue(engine.words().isEmpty());
+        assertEquals(0, engine.lost);
+
+        sessions.applyPrivacy(false, WORDS);
+        assertEquals(1, engine.words().size());
+    }
+
+    @Test public void wordsThatCouldNotBeWrittenAreTriedAgain() {
+        engine.refuseDictionary = true;
+        assertTrue(sessions.ensureSession(1, false, () -> WORDS));
+        assertEquals(0, engine.count(CommandType.RELOAD_AND_WAIT));
+
+        engine.refuseDictionary = false;
+        sessions.applyPrivacy(false, WORDS);
+        assertEquals(1, engine.words().size());
     }
 
     @Test public void learningIsSavedOnlyAfterNormalTyping() {

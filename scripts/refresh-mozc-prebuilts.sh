@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-revision=7f1973ba0ee6c94483253ecfa70ff33dd084d5c3
+# The last CI build of Mozc whose engine offers particles after a word ("学校" ->
+# は, に, を); Mozc removed that on 2026-10-30. The dictionary is newer, see
+# build-mozc-data.sh.
+revision=e5f1494923a0a624d01f19c50d57bbdfa03ea5ba
 root=$(git -C "$(dirname "${BASH_SOURCE[0]}")/.." rev-parse --show-toplevel)
 work=${MOZC_BUILD_DIR:-"${TMPDIR:-/tmp}/keyapp-mozc-build"}
 
@@ -25,22 +28,23 @@ git -C "$work" checkout --detach "$revision"
 
 cd "$work/src"
 python3 build_tools/update_deps.py
-bazelisk build package //data_manager/oss:mozc.data --config oss_android --config release_build
+bazelisk build package --config oss_android --config release_build
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 unzip -q bazel-bin/android/jni/native_libs.zip -d "$stage/native"
 arm64="$stage/native/libs/arm64-v8a/libmozc.so"
 x86_64="$stage/native/libs/x86_64/libmozc.so"
-data=bazel-bin/data_manager/oss/mozc.data
+data="$stage/mozc.data"
+"$root/scripts/build-mozc-data.sh" "$work" "$data"
 [[ -s "$arm64" && -s "$x86_64" && -s "$data" ]] ||
   { echo "Mozc build outputs are incomplete." >&2; exit 1; }
 readelf -h "$arm64" | grep -q 'AArch64'
 readelf -h "$x86_64" | grep -Eq 'X86-64|Advanced Micro Devices X86-64'
 [[ $(readelf -lW "$arm64" | awk '$1 == "LOAD" { print $NF }' | sort -u) == 0x4000 ]]
 [[ $(readelf -lW "$x86_64" | awk '$1 == "LOAD" { print $NF }' | sort -u) == 0x4000 ]]
-nm -D "$arm64" | grep -q Java_com_google_android_apps_inputmethod_libs_mozc_session_MozcJNI_initialize
-nm -D "$x86_64" | grep -q Java_com_google_android_apps_inputmethod_libs_mozc_session_MozcJNI_initialize
+nm -D "$arm64" | grep -q Java_com_google_android_apps_inputmethod_libs_mozc_session_MozcJni_initialize
+nm -D "$x86_64" | grep -q Java_com_google_android_apps_inputmethod_libs_mozc_session_MozcJni_initialize
 
 version_file="$stage/data-version"
 python3 data_manager/gen_data_version.py --tag=oss --mozc_version_template=version.bzl --output="$version_file"
@@ -55,11 +59,14 @@ data_hash=$(sha256sum "$data" | awk '{print $1}')
 arm64_hash=$(sha256sum "$arm64" | awk '{print $1}')
 x86_64_hash=$(sha256sum "$x86_64" | awk '{print $1}')
 
+dictionary_revision=$(sed -n 's/^dictionary_revision=//p' "$root/scripts/build-mozc-data.sh")
 manifest="$root/app/src/main/assets/mozc/manifest.properties"
 {
   echo "mozc.revision=$revision"
+  echo "dictionary.revision=$dictionary_revision"
   echo "bazel.version=9.0.2"
   echo "ndk.version=r29"
+  echo "data.dictionaries=mozc,ut-personal-names,ut-place-names,ut-sudachidict"
   echo "data.version=$version"
   echo "data.sha256=$data_hash"
   echo "arm64-v8a.sha256=$arm64_hash"

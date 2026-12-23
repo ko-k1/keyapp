@@ -19,7 +19,7 @@ import java.util.Properties;
 
 /** Installs and verifies bundled Mozc data assets into private storage. */
 public final class MozcAssetInstaller {
-    public static final String REVISION = "7f1973ba0ee6c94483253ecfa70ff33dd084d5c3";
+    public static final String REVISION = "e5f1494923a0a624d01f19c50d57bbdfa03ea5ba";
     static final String MANIFEST = "mozc/manifest.properties";
     static final String DATA = "mozc/mozc.data";
     /** Records the hash already verified for an installed file's size/mtime. */
@@ -59,7 +59,7 @@ public final class MozcAssetInstaller {
         }
         File data = new File(root, "mozc.data");
         File stamp = new File(root, STAMP);
-        // Hashing ~19 MB on every process start delays the first keystroke;
+        // Hashing ~27 MB on every process start delays the first keystroke;
         // trust a previous verification while the file is unchanged.
         if (data.isFile() && stampMatches(stamp, data, expectedHash)) {
             return new InstalledAssets(data, profile, expectedVersion);
@@ -130,7 +130,7 @@ public final class MozcAssetInstaller {
         }
     }
 
-    /** Copies interrupted by a process kill leave ~19 MB temp files behind. */
+    /** Copies interrupted by a process kill leave ~27 MB temp files behind. */
     private static void deleteStaleTemporaries(File root) {
         File[] leftovers = root.listFiles((dir, name) ->
                 name.startsWith("mozc") && name.endsWith(".data") && !name.equals("mozc.data"));

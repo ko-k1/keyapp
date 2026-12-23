@@ -110,6 +110,10 @@ public final class SessionRecoveryTest {
         @Override public boolean open() { return true; }
         @Override public boolean isAvailable() { return true; }
         @Override public boolean clearLearning() { return true; }
+        @Override public boolean writeUserDictionary(
+                org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage dictionary) {
+            return true;
+        }
         @Override public String error() { return ""; }
         @Override public ProtoCommands.Command evaluate(ProtoCommands.Command command) {
             ProtoCommands.Input input = command.getInput();
@@ -138,6 +142,10 @@ public final class SessionRecoveryTest {
         @Override public boolean open() { return true; }
         @Override public boolean isAvailable() { return true; }
         @Override public boolean clearLearning() { return true; }
+        @Override public boolean writeUserDictionary(
+                org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage dictionary) {
+            return true;
+        }
         @Override public String error() { return ""; }
         @Override public ProtoCommands.Command evaluate(ProtoCommands.Command command) {
             ProtoCommands.Input input = command.getInput();
@@ -178,6 +186,10 @@ public final class SessionRecoveryTest {
         @Override public boolean open() { return true; }
         @Override public boolean isAvailable() { return true; }
         @Override public boolean clearLearning() { return true; }
+        @Override public boolean writeUserDictionary(
+                org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage dictionary) {
+            return true;
+        }
         @Override public String error() { return ""; }
 
         void invalidateSession() { invalidated = true; }

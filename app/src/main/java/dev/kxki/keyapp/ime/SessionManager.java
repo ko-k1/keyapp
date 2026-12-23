@@ -2,7 +2,8 @@ package dev.kxki.keyapp.ime;
 
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoConfig;
-import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage;
+import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionary;
+import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage;
 
 import java.util.Collections;
 import java.util.List;
@@ -23,7 +24,6 @@ import dev.kxki.keyapp.userdict.UserDictionaryEntry;
  */
 public final class SessionManager {
     private static final String DICTIONARY_NAME = "KeyApp";
-    private static final String DICTIONARY_WORD_TYPE = "\u540d\u8a5e"; // noun
     /** Emoji sets of every Unicode version the engine knows. */
     private static final int ALL_EMOJI = 7;
 
@@ -34,7 +34,7 @@ public final class SessionManager {
     private boolean configured;
     /** Private flag of the request the engine accepted last; null before that. */
     private Boolean acceptedPrivate;
-    private String importedWords;
+    private UserDictionaryStorage importedWords;
     private boolean hasUnsavedLearning;
 
     public SessionManager(ImeTransport transport) {
@@ -184,21 +184,41 @@ public final class SessionManager {
     /**
      * Gives Mozc the user's words so they also convert inside sentences. Best
      * effort: whole-word matches are offered by the controller either way.
-     * Mozc stores them, so the first import of a process replaces old ones.
+     * Mozc keeps the file, so the first import of a process replaces old ones.
+     *
+     * <p>Reloading reads the learned history from disk again as well, so what
+     * is only in memory has to be saved first. It is waited for: in a private
+     * field the words must be gone before the first key.
      */
     private void importWords(List<UserDictionaryEntry> words) {
-        StringBuilder data = new StringBuilder();
-        for (UserDictionaryEntry entry : words) {
-            data.append(entry.reading).append('\t').append(entry.word)
-                    .append('\t').append(DICTIONARY_WORD_TYPE).append("\t\n");
+        UserDictionaryStorage dictionary = dictionary(words);
+        if (dictionary.equals(importedWords)) return;
+        importedWords = null;
+        if (!transport.writeUserDictionary(dictionary)) return;
+        saveLearning();
+        if (succeeded(evaluate(ProtoCommands.Input.newBuilder()
+                .setType(ProtoCommands.Input.CommandType.RELOAD_AND_WAIT)))) {
+            importedWords = dictionary;
         }
-        if (data.toString().equals(importedWords)) return;
-        boolean imported = succeeded(evaluate(ProtoCommands.Input.newBuilder()
-                .setType(ProtoCommands.Input.CommandType.IMPORT_USER_DICTIONARY)
-                .setUserDictionaryImportData(ProtoUserDictionaryStorage.UserDictionaryImportData
-                        .newBuilder().setDictionaryName(DICTIONARY_NAME).setData(data.toString()))));
-        importedWords = imported ? data.toString() : null;
     }
+
+    private static UserDictionaryStorage dictionary(List<UserDictionaryEntry> words) {
+        UserDictionary.Builder dictionary = UserDictionary.newBuilder().setName(DICTIONARY_NAME);
+        for (UserDictionaryEntry entry : words) {
+            dictionary.addEntries(UserDictionary.Entry.newBuilder()
+                    .setKey(entry.reading)
+                    .setValue(entry.word)
+                    .setPos(UserDictionary.PosType.NOUN));
+        }
+        return UserDictionaryStorage.newBuilder().addDictionaries(dictionary).build();
+    }
+
+    /**
+     * How much cheaper Mozc makes a phrase whose particle was left out, as in
+     * "学校行く". This is the default of Mozc since November 2026; the engine
+     * used here is older and has it switched off.
+     */
+    private static final int LEFT_OUT_PARTICLE_BONUS = 1000;
 
     private static ProtoCommands.Request request(boolean privateMode) {
         return ProtoCommands.Request.newBuilder()
@@ -211,6 +231,8 @@ public final class SessionManager {
                 .setCandidatePageSize(9)
                 .setCandidatesSizeLimit(100)
                 .setIsIncognitoMode(privateMode)
+                .setDecoderExperimentParams(ProtoCommands.DecoderExperimentParams.newBuilder()
+                        .setParticleOmissionTransitionCostBonus(LEFT_OUT_PARTICLE_BONUS))
                 .build();
     }
 

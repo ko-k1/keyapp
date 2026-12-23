@@ -125,6 +125,10 @@ public final class CompositionTransitionTest {
         @Override public boolean open() { return available && !failAll; }
         @Override public boolean isAvailable() { return available && !failAll; }
         @Override public boolean clearLearning() { return true; }
+        @Override public boolean writeUserDictionary(
+                org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage dictionary) {
+            return true;
+        }
         @Override public String error() { return isAvailable() ? "" : "unavailable"; }
 
         @Override public ProtoCommands.Command evaluate(ProtoCommands.Command command) {

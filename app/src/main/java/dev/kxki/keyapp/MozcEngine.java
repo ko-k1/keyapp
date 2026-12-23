@@ -2,13 +2,15 @@ package dev.kxki.keyapp;
 
 import android.content.Context;
 
-import com.google.android.apps.inputmethod.libs.mozc.session.MozcJNI;
+import com.google.android.apps.inputmethod.libs.mozc.session.MozcJni;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
+import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage;
 
 import dev.kxki.keyapp.ime.ImeTransport;
 import dev.kxki.keyapp.mozc.MozcAssetInstaller;
+import dev.kxki.keyapp.mozc.UserDictionaryFile;
 
 import java.io.IOException;
 
@@ -31,6 +33,7 @@ final class MozcEngine implements ImeTransport {
     private boolean available;
     private String error = "Mozc has not been initialized";
     private String dataVersion = "";
+    private UserDictionaryFile userDictionary;
 
     MozcEngine(Context context) {
         this.context = context.getApplicationContext();
@@ -43,12 +46,12 @@ final class MozcEngine implements ImeTransport {
             MozcAssetInstaller.InstalledAssets assets = MozcAssetInstaller.install(context);
             synchronized (JNI_LOCK) {
                 if (!nativeReady) {
-                    MozcJNI.load();
-                    if (!MozcJNI.onPostLoad(assets.profile.getAbsolutePath(),
+                    MozcJni.load();
+                    if (!MozcJni.onPostLoad(assets.profile.getAbsolutePath(),
                             assets.data.getAbsolutePath())) {
                         throw new IOException("Mozc native initialization failed");
                     }
-                    nativeVersion = MozcJNI.getDataVersion();
+                    nativeVersion = MozcJni.getDataVersion();
                     nativeReady = true;
                 }
                 dataVersion = nativeVersion;
@@ -57,6 +60,7 @@ final class MozcEngine implements ImeTransport {
                     || !dataVersion.equals(assets.expectedVersion)) {
                 throw new IOException("Mozc data version mismatch: " + dataVersion);
             }
+            userDictionary = new UserDictionaryFile(assets.profile);
             available = true;
             error = "";
         } catch (IOException | LinkageError | RuntimeException exception) {
@@ -74,7 +78,7 @@ final class MozcEngine implements ImeTransport {
         try {
             byte[] result;
             synchronized (JNI_LOCK) {
-                result = MozcJNI.evalCommand(command.toByteArray());
+                result = MozcJni.evalCommand(command.toByteArray());
             }
             return ProtoCommands.Command.parseFrom(result);
         } catch (InvalidProtocolBufferException | LinkageError | RuntimeException exception) {
@@ -89,6 +93,10 @@ final class MozcEngine implements ImeTransport {
         return globalCommand(ProtoCommands.Input.CommandType.CLEAR_USER_HISTORY)
                 && globalCommand(ProtoCommands.Input.CommandType.CLEAR_USER_PREDICTION)
                 && globalCommand(ProtoCommands.Input.CommandType.SYNC_DATA);
+    }
+
+    @Override public boolean writeUserDictionary(UserDictionaryStorage dictionary) {
+        return open() && userDictionary.replace(dictionary.toByteArray());
     }
 
     static boolean clearLearning(Context context) { return new MozcEngine(context).clearLearning(); }

@@ -96,6 +96,10 @@ public final class PrivacyBoundaryTest {
         @Override public boolean open() { return false; }
         @Override public boolean isAvailable() { return false; }
         @Override public boolean clearLearning() { return false; }
+        @Override public boolean writeUserDictionary(
+                org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage dictionary) {
+            return true;
+        }
         @Override public String error() { return "unavailable"; }
         @Override public org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands.Command evaluate(
                 org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands.Command c) {

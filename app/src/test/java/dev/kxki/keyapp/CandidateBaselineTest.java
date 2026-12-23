@@ -71,6 +71,10 @@ public final class CandidateBaselineTest {
                         return null;
                     }
                     @Override public boolean clearLearning() { return false; }
+                    @Override public boolean writeUserDictionary(
+                            org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage.UserDictionaryStorage dictionary) {
+                        return true;
+                    }
                     @Override public String error() { return "unavailable"; }
                 },
                 new dev.kxki.keyapp.ime.ImeListener() {
