@@ -265,6 +265,14 @@ No P0 issue is confirmed by this static review.
 - **Number fields:** digits skip the engine and appear while it is still loading. The number pad of the kana panel still goes through it, because space converts there.
 - **English learning:** a word counts once however it ends, and what is left of a partly replaced word is not learned.
 
+### KAI-19 — 2026-12-23 stored data stays short-lived and on the phone (record of changed behavior)
+
+- **Status:** Implemented with unit tests. The phone's own backup parser (Android 16) reads the compiled rules as "exclude everything" for both modes. No real transfer between two phones was tried.
+- **Backup:** `allowBackup="false"` no longer stops every transfer to a new phone since Android 12. `data_extraction_rules.xml` excludes all data from cloud backups and transfers. Settings and the user dictionary do not move either, as before Android 12.
+- **Clipboard history:** a text is forgotten 24 hours after it was copied, and copying it again starts over. Texts over 10,000 characters stay out; the system clipboard still has them. Both limits are constants in `ClipboardLogic`.
+- **Remaining limitation:** expiry is checked when the keyboard starts or appears. While KeyApp is not used at all, an expired text stays in its private storage until then.
+- **Update:** clips stored by an older version count as copied at the first start of the new one.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline

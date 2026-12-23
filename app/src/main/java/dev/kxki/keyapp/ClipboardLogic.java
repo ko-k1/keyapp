@@ -6,6 +6,10 @@ import java.util.List;
 public final class ClipboardLogic {
     public static final int VISIBLE_ROWS = 3;
     public static final int MAX_HISTORY = 30;
+    /** Longer texts stay out: one that was cut would be pasted as if it were whole. */
+    public static final int MAX_LENGTH = 10_000;
+    /** Passwords and addresses get copied too, so nothing stays for good. */
+    public static final long LIFETIME_MS = 24L * 60 * 60 * 1000;
 
     private ClipboardLogic() {}
 
@@ -13,10 +17,15 @@ public final class ClipboardLogic {
         return forcedPrivate || manualPrivate;
     }
 
-    /** Returns null for null/empty/whitespace-only clips, otherwise the original text. */
+    /** Returns null for null/empty/whitespace-only/too long clips, otherwise the original text. */
     public static String normalizeText(String text) {
-        if (text == null || text.trim().isEmpty()) return null;
+        if (text == null || text.length() > MAX_LENGTH || text.trim().isEmpty()) return null;
         return text;
+    }
+
+    /** The distance counts: a clip from the future, after the clock was set back, goes too. */
+    public static boolean isExpired(long copiedAt, long now) {
+        return Math.abs(now - copiedAt) >= LIFETIME_MS;
     }
 
     /**

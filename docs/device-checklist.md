@@ -28,6 +28,9 @@ Record one row per device before judging typing quality or latency.
 - [ ] Backspace repeat deletes; directional delete ranges clear as labeled.
 - [ ] Password field shows private indicator; clipboard capture paused.
 - [ ] Copy text in private mode, switch it off, open the clipboard panel: the text is not there. Clear the history, hide and show the keyboard: it stays empty.
+- [ ] Copy a text and set the clock one day ahead: it is gone from the clipboard panel the next time the keyboard appears, and does not return.
+- [ ] Copy a very long text (over 10,000 characters): the clipboard panel does not list it, pasting it from the app's own menu works.
+- [ ] If a second phone is at hand, transfer the apps to it: KeyApp starts there without clipboard history, learned words and settings.
 - [ ] Airplane mode (offline) typing + conversion works; no network permission in manifest.
 - [ ] Split keyboard (Always, and Wide screens only in landscape): no key in the center gap, every key reachable, flick preview stays on screen, resize still works.
 - [ ] Field types pick the panel: number/phone/PIN → number pad, email/URL/password → English, chat field → last language; enter shows search/send/next where the app asks.

@@ -11,7 +11,10 @@ import dev.kxki.keyapp.prefs.PrefsKeys;
 import dev.kxki.keyapp.privacy.PrivacyPolicy;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.LongSupplier;
 
 /**
  * Owns clipboard history: persistence, system-clipboard capture and clearing.
@@ -20,7 +23,10 @@ import java.util.List;
  */
 public final class ClipboardCaptureController {
     private final Context context;
+    private final LongSupplier clock;
     private final List<String> history = new ArrayList<>();
+    /** When each text of the history was copied. */
+    private final Map<String, Long> copiedAt = new HashMap<>();
     private final ClipboardManager manager;
     private final ClipboardManager.OnPrimaryClipChangedListener systemListener =
             this::onSystemClip;
@@ -29,6 +35,11 @@ public final class ClipboardCaptureController {
     private Runnable onChanged = () -> {};
 
     public ClipboardCaptureController(Context context) {
+        this(context, System::currentTimeMillis);
+    }
+
+    ClipboardCaptureController(Context context, LongSupplier clock) {
+        this.clock = clock;
         this.context = context.getApplicationContext();
         this.manager = (ClipboardManager) this.context.getSystemService(Context.CLIPBOARD_SERVICE);
     }
@@ -44,7 +55,9 @@ public final class ClipboardCaptureController {
 
     /** Loads persisted history and starts listening. Call once from service onCreate. */
     public void start() {
-        ClipboardRepository.loadInto(history, prefs());
+        ClipboardRepository.loadInto(history, copiedAt, prefs(), clock.getAsLong());
+        dropExpired();
+        save(); // clips of older versions had no time, and could be too long
         // Do not read the system clipboard here: there is no active input yet,
         // and on Android 12+ every read shows a system overlay. The latest clip
         // is captured in onStartInput/onWindowShown instead.
@@ -93,10 +106,15 @@ public final class ClipboardCaptureController {
         }
     }
 
+    /** Brings the history up to date. The service calls this each time the keyboard appears. */
     public void capture() {
+        dropExpired();
         if (privateMode || manager == null) return;
+        long now = clock.getAsLong();
         long time = timeOf(manager);
-        if (time != 0 && time == ClipboardRepository.ignoredClip(prefs())) return;
+        // The system may keep a clip for longer than the history does.
+        if (time != 0 && (time == ClipboardRepository.ignoredClip(prefs())
+                || ClipboardLogic.isExpired(time, now))) return;
         ClipData clip;
         try {
             clip = manager.getPrimaryClip();
@@ -119,12 +137,27 @@ public final class ClipboardCaptureController {
             }
             String text = ClipboardLogic.normalizeText(value == null ? "" : value.toString());
             if (text == null) continue;
-            changed |= ClipboardLogic.mergeItem(history, text);
+            changed |= remember(text, time != 0 ? time : copiedAt.getOrDefault(text, now));
         }
-        if (changed) {
-            save();
-            onChanged.run();
-        }
+        if (changed) publish();
+    }
+
+    /** Returns whether that is news; copying a text again makes it last longer. */
+    private boolean remember(String text, long time) {
+        boolean moved = ClipboardLogic.mergeItem(history, text);
+        Long previous = copiedAt.put(text, time);
+        return moved || previous == null || previous != time;
+    }
+
+    private void dropExpired() {
+        long now = clock.getAsLong();
+        if (history.removeIf(text -> ClipboardLogic.isExpired(copiedAt.get(text), now))) publish();
+    }
+
+    private void publish() {
+        copiedAt.keySet().retainAll(history);
+        save();
+        onChanged.run();
     }
 
     public void clearHistory() {
@@ -133,8 +166,7 @@ public final class ClipboardCaptureController {
         // The clip still in there is remembered instead, so it does not return.
         ignoreCurrentClip();
         history.clear();
-        save();
-        onChanged.run();
+        publish();
     }
 
     private SharedPreferences prefs() {
@@ -142,6 +174,6 @@ public final class ClipboardCaptureController {
     }
 
     private void save() {
-        ClipboardRepository.save(history, prefs());
+        ClipboardRepository.save(history, copiedAt, prefs());
     }
 }

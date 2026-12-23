@@ -12,7 +12,9 @@ Offline Android keyboard with raw US QWERTY and Japanese 12-key flick input.
 - Candidate strip that a swipe down (or its arrow) opens into a grid over the
   keys, and local adaptive learning
 - Automatic private mode for sensitive fields plus a manual privacy toggle
-- Clipboard paste panel
+- Clipboard paste panel: the last 30 texts of up to 10,000 characters, each kept
+  for 24 hours
+- Nothing is backed up to the cloud or transferred to a new phone
 - Glass look: one sheet that blurs the app behind it (Android 12 and later,
   where the device allows blur; solid otherwise), light and dark themes,
   adjustable transparency
