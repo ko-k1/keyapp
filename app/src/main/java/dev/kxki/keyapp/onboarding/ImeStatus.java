@@ -2,14 +2,16 @@ package dev.kxki.keyapp.onboarding;
 
 import android.content.Context;
 import android.provider.Settings;
+import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Read-only IME enablement/selection checks for the setup flow.
  *
- * <p>Kept separate from the activity so the string-matching rules stay unit-testable
+ * <p>Kept separate from the activity so the id-matching rules stay unit-testable
  * via {@link #isEnabledInList} / {@link #isSelected} without a device.
  */
 public final class ImeStatus {
@@ -19,12 +21,8 @@ public final class ImeStatus {
         return value == null || value.isEmpty();
     }
 
-    public static boolean isEnabledInList(String enabledMethods, String imeId) {
-        if (isEmpty(enabledMethods) || isEmpty(imeId)) return false;
-        for (String entry : enabledMethods.split(":")) {
-            if (imeId.equals(entry)) return true;
-        }
-        return false;
+    public static boolean isEnabledInList(List<String> enabledIds, String imeId) {
+        return !isEmpty(imeId) && enabledIds.contains(imeId);
     }
 
     public static boolean isSelected(String selectedMethod, String imeId) {
@@ -38,9 +36,7 @@ public final class ImeStatus {
     }
 
     public static boolean isEnabled(Context context) {
-        String enabled = Settings.Secure.getString(
-                context.getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS);
-        return isEnabledInList(enabled, imeId(context));
+        return isEnabledInList(enabledIds(context), imeId(context));
     }
 
     public static boolean isSelected(Context context) {
@@ -49,20 +45,17 @@ public final class ImeStatus {
         return isSelected(selected, imeId(context));
     }
 
-    /** Best-effort list of enabled IME ids for diagnostics (never null). */
-    public static String enabledList(Context context) {        InputMethodManager manager =
+    /**
+     * Ids of the enabled keyboards. Asks the manager: reading the
+     * ENABLED_INPUT_METHODS setting throws a SecurityException for apps that
+     * target Android 14 or later.
+     */
+    private static List<String> enabledIds(Context context) {
+        List<String> ids = new ArrayList<>();
+        InputMethodManager manager =
                 (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (manager == null) return "";
-        StringBuilder out = new StringBuilder();
-        try {
-            List<android.view.inputmethod.InputMethodInfo> methods = manager.getEnabledInputMethodList();
-            for (android.view.inputmethod.InputMethodInfo info : methods) {
-                if (out.length() > 0) out.append('\n');
-                out.append(info.getId());
-            }
-        } catch (RuntimeException ignored) {
-            return "";
-        }
-        return out.toString();
+        if (manager == null) return ids;
+        for (InputMethodInfo info : manager.getEnabledInputMethodList()) ids.add(info.getId());
+        return ids;
     }
 }
