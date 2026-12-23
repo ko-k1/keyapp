@@ -23,7 +23,7 @@ public final class ClipboardCaptureController {
     private final List<String> history = new ArrayList<>();
     private final ClipboardManager manager;
     private final ClipboardManager.OnPrimaryClipChangedListener systemListener =
-            this::capture;
+            this::onSystemClip;
     private boolean listenerRegistered;
     private boolean privateMode;
     private Runnable onChanged = () -> {};
@@ -72,8 +72,31 @@ public final class ClipboardCaptureController {
         this.privateMode = isPrivate;
     }
 
+    /** A clip copied in private mode must not turn up once that mode ends. */
+    private void onSystemClip() {
+        if (privateMode) ignoreCurrentClip(); else capture();
+    }
+
+    private void ignoreCurrentClip() {
+        long time = manager == null ? 0 : timeOf(manager);
+        if (time != 0) ClipboardRepository.setIgnoredClip(prefs(), time);
+    }
+
+    /** When the current clip was copied, which identifies it; 0 when unknown. */
+    private static long timeOf(ClipboardManager manager) {
+        try {
+            // Only the description: reading the clip itself shows a system message.
+            ClipDescription description = manager.getPrimaryClipDescription();
+            return description == null ? 0 : description.getTimestamp();
+        } catch (RuntimeException unreadable) {
+            return 0;
+        }
+    }
+
     public void capture() {
         if (privateMode || manager == null) return;
+        long time = timeOf(manager);
+        if (time != 0 && time == ClipboardRepository.ignoredClip(prefs())) return;
         ClipData clip;
         try {
             clip = manager.getPrimaryClip();
@@ -107,6 +130,8 @@ public final class ClipboardCaptureController {
     public void clearHistory() {
         // History-only: never touch the system clipboard here. Wiping the shared
         // clipboard from a keyboard key is surprising and destructive.
+        // The clip still in there is remembered instead, so it does not return.
+        ignoreCurrentClip();
         history.clear();
         save();
         onChanged.run();

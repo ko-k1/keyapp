@@ -10,6 +10,8 @@ import java.util.List;
 public final class ClipboardRepository {
     private static final String CLIPBOARD_COUNT = "clipboard_count";
     private static final String CLIPBOARD_ITEM = "clipboard_item_";
+    /** Time stamp of the system clip that must stay out of the history. */
+    private static final String IGNORED_CLIP = "clipboard_ignored";
 
     private ClipboardRepository() {}
 
@@ -21,6 +23,14 @@ public final class ClipboardRepository {
             if (normalized == null) continue;
             if (!out.contains(normalized)) out.add(normalized);
         }
+    }
+
+    static long ignoredClip(SharedPreferences preferences) {
+        return preferences.getLong(IGNORED_CLIP, 0);
+    }
+
+    static void setIgnoredClip(SharedPreferences preferences, long time) {
+        preferences.edit().putLong(IGNORED_CLIP, time).apply();
     }
 
     public static void save(List<String> history, SharedPreferences preferences) {
