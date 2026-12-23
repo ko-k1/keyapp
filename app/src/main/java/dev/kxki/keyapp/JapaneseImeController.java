@@ -246,16 +246,22 @@ public final class JapaneseImeController implements TextEngine {
                 emit(token -> listener.onEditorCursorMove(token, horizontal, vertical));
                 return;
             }
-            int target = KanaTable.clamp(
-                    composition.visibleCursor() + horizontal, 0, composition.visibleLength());
-            if (target == composition.visibleCursor()) return;
-            if (sessions.isActive()) {
-                project(sessions.moveCursor(target));
-            } else {
-                composition.setKana(composition.reading(), composition.readingCursor() + horizontal);
-                showComposition();
-            }
+            moveTo(composition.visibleCursor() + horizontal);
         });
+    }
+
+    @Override public void placeCursor(int position) { queue(() -> moveTo(position)); }
+
+    private void moveTo(int position) {
+        int target = KanaTable.clamp(position, 0, composition.visibleLength());
+        int steps = target - composition.visibleCursor();
+        if (steps == 0) return;
+        if (sessions.isActive()) {
+            project(sessions.moveCursor(target));
+        } else {
+            composition.setKana(composition.reading(), composition.readingCursor() + steps);
+            showComposition();
+        }
     }
 
     @Override public void deleteRange(DeleteRange range) {

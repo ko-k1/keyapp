@@ -23,6 +23,7 @@ import java.util.List;
 import dev.kxki.keyapp.clipboard.ClipboardCaptureController;
 import dev.kxki.keyapp.english.EnglishSuggester;
 import dev.kxki.keyapp.english.EnglishTyper;
+import dev.kxki.keyapp.ime.ComposingRegion;
 import dev.kxki.keyapp.ime.EditorTextCache;
 import dev.kxki.keyapp.ime.FakeEditor;
 import dev.kxki.keyapp.ime.ImeListener;
@@ -70,7 +71,7 @@ public final class KeyAppImeServiceTest {
     /** The composition starts at 5, and the editor has said so unless {@code late}. */
     private void compose(String text, boolean late) throws Exception {
         cache.composed(text, text.length());
-        field("composingActive").set(service, true);
+        ((ComposingRegion) field("composing").get(service)).show(text, text.length());
         int end = 5 + text.length();
         if (!late) report(end, 5, end);
         assertEquals(Collections.emptyList(), calls);
@@ -85,6 +86,17 @@ public final class KeyAppImeServiceTest {
         compose("あいう", false);
         report(2, 5, 8);
         assertTrue(calls.toString(), calls.contains(RESET));
+    }
+
+    /** Else the next kana would appear at the end, not where the user tapped. */
+    @Test public void aTapInsideTheCompositionMovesTheEngineToo() throws Exception {
+        cache.reset(5, 5);
+        compose("あいう", false);
+        report(6, 5, 8);
+        assertEquals(Collections.singletonList("placeCursor[1]"), calls);
+        // The next kana is inserted there, and its report is an echo again.
+        cache.composed("あかいう", 2);
+        assertFalse(cache.onSelectionChanged(7, 7));
     }
 
     @Test public void anAppThatClearsItsTextEndsTheComposition() throws Exception {

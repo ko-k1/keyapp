@@ -24,6 +24,7 @@ import dev.kxki.keyapp.english.EnglishSuggester;
 import dev.kxki.keyapp.english.EnglishTextRules;
 import dev.kxki.keyapp.english.EnglishTyper;
 import dev.kxki.keyapp.english.WordContext;
+import dev.kxki.keyapp.ime.ComposingRegion;
 import dev.kxki.keyapp.ime.EditorTextCache;
 import dev.kxki.keyapp.ime.ImeCandidate;
 import dev.kxki.keyapp.ime.ImeListener;
@@ -60,14 +61,7 @@ public final class KeyAppImeService extends InputMethodService
     private long activeToken;
     private boolean forcedPrivate;
     private boolean manualPrivate;
-    /**
-     * Main-thread mirror of "the editor holds our composing region". Lets
-     * onUpdateSelection tell a user tap outside the composition apart from
-     * the cursor moves our own edits cause.
-     */
-    private boolean composingActive;
-    /** The editor has shown us the region of the current composition. */
-    private boolean regionReported;
+    private final ComposingRegion composing = new ComposingRegion();
 
     private boolean blurAvailable;
     private Consumer<Boolean> blurListener;
@@ -122,8 +116,7 @@ public final class KeyAppImeService extends InputMethodService
         manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
         clipboard.setPrivate(isPrivate());
         activeToken = controller.begin(isPrivate());
-        composingActive = false;
-        regionReported = false;
+        composing.end();
         if (attribute == null) cache.reset(-1, -1);
         else cache.reset(attribute.initialSelStart, attribute.initialSelEnd);
         // Not from the profile: that one is only replaced once the keyboard shows.
@@ -163,7 +156,7 @@ public final class KeyAppImeService extends InputMethodService
         typer.save();
         activeToken = 0;
         state = null;
-        composingActive = false;
+        composing.end();
         // The password field is gone; what is copied from now on is not private.
         forcedPrivate = false;
         clipboard.setPrivate(isPrivate());
@@ -189,27 +182,27 @@ public final class KeyAppImeService extends InputMethodService
      * When the user taps outside the composing text the editor commits it
      * where it is, and an app that clears its field ("send") takes it away;
      * the engine must forget it, or the next kana would be composed together
-     * with stale text at the new cursor.
+     * with stale text at the new cursor. A tap inside the text moves the
+     * engine's cursor along.
      */
     @Override public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart,
             int newSelEnd, int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
                 candidatesStart, candidatesEnd);
         boolean moved = cache.onSelectionChanged(newSelStart, newSelEnd);
-        boolean hasRegion = candidatesStart >= 0;
-        // Without a region the report may be older than the composition, or the
-        // editor never reports one; only one that was there can have gone.
-        boolean left = hasRegion
-                ? newSelStart < candidatesStart || newSelEnd > candidatesEnd
-                : moved && regionReported;
-        if (hasRegion) regionReported = true;
-        if (composingActive && left) {
+        ComposingRegion.Change change = composing.onReport(
+                moved, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
+        if (change == ComposingRegion.Change.LEFT) {
             InputConnection connection = getCurrentInputConnection();
             if (connection != null) connection.finishComposingText();
             endComposing();
             cache.drop();
             activeToken = controller.resetComposition();
-        } else if (moved && !composingActive && controller.isIdle()
+        } else if (change == ComposingRegion.Change.CURSOR) {
+            cache.placedInComposing(composing.cursor());
+            // A key on its way brings its own cursor, which wins.
+            if (controller.isIdle()) controller.placeCursor(composing.cursorInCodePoints());
+        } else if (moved && !composing.isActive() && controller.isIdle()
                 && state != null && !state.candidates.isEmpty()) {
             // Suggestions for the next word made sense at the old position only.
             activeToken = controller.resetComposition();
@@ -321,12 +314,12 @@ public final class KeyAppImeService extends InputMethodService
 
     @Override public void onComposing(long token, String text, int cursor) {
         InputConnection connection = connection(token);
-        if (connection == null || text.isEmpty() && !composingActive) return;
-        if (!composingActive) regionReported = false;
-        composingActive = !text.isEmpty();
-        keyboard.setComposing(composingActive);
+        if (connection == null || text.isEmpty() && !composing.isActive()) return;
+        int position = text.offsetByCodePoints(0, cursor);
+        if (!composing.show(text, position)) return;
+        keyboard.setComposing(composing.isActive());
         InputConnectionOps.setComposingText(connection, text, cursor);
-        cache.composed(text, text.offsetByCodePoints(0, cursor));
+        cache.composed(text, position);
     }
 
     @Override public void onCommit(long token, String text) {
@@ -358,13 +351,13 @@ public final class KeyAppImeService extends InputMethodService
 
     @Override public void onFinishComposing(long token) {
         InputConnection connection = connection(token);
-        if (connection == null || !composingActive) return;
+        if (connection == null || !composing.isActive()) return;
         connection.finishComposingText();
         endComposing();
     }
 
     private void endComposing() {
-        composingActive = false;
+        composing.end();
         cache.finishedComposing();
         if (keyboard != null) keyboard.setComposing(false);
     }

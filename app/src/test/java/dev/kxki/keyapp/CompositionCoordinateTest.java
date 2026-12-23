@@ -89,6 +89,23 @@ public final class CompositionCoordinateTest {
         assertEquals("漢字です", listener.composing);
     }
 
+    @Test public void aTapPlacesTheCursorInVisibleCoordinates() {
+        ConvertedTransport transport = new ConvertedTransport();
+        RecordingListener listener = new RecordingListener();
+        JapaneseImeController controller =
+                new JapaneseImeController(transport, listener, Runnable::run, Runnable::run);
+        controller.begin(false);
+        controller.setJapanese(true);
+        controller.placeCursor(1); // nothing is composed
+        controller.kana("か");
+        controller.placeCursor(2);
+        assertEquals(2, transport.lastMoveCursor());
+        assertEquals(2, listener.composingCursor);
+        controller.placeCursor(99);
+        assertEquals(4, transport.lastMoveCursor());
+        assertEquals("漢字です", listener.composing);
+    }
+
     @Test public void modifyKanaEditsReadingAtMappedCursor() {
         ConvertedTransport transport = new ConvertedTransport();
         RecordingListener listener = new RecordingListener();
