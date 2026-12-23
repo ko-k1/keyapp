@@ -11,19 +11,16 @@ import java.util.List;
 public final class CandidateReader {
     private CandidateReader() {}
 
-    public static boolean hasCandidateList(ProtoCommands.Output output, boolean privateMode) {
-        return (privateMode && output.hasIncognitoCandidateWords()) || output.hasAllCandidateWords();
-    }
-
-    public static List<ImeCandidate> read(ProtoCommands.Output output, boolean privateMode) {
-        ProtoCandidateWindow.CandidateList list;
-        if (privateMode && output.hasIncognitoCandidateWords()) {
-            list = output.getIncognitoCandidateWords();
-        } else if (output.hasAllCandidateWords()) {
-            list = output.getAllCandidateWords();
-        } else {
-            return Collections.emptyList();
-        }
+    /**
+     * The list that Mozc's ids and focus refer to, in private mode too: the
+     * whole request is incognito then, so nothing learned is in it.
+     * {@code incognito_candidate_words} is no substitute. It has ids of its own
+     * and keeps the suggestions for the last kana while space converts, so the
+     * highlight and the committed word would be others than the ones shown.
+     */
+    public static List<ImeCandidate> read(ProtoCommands.Output output) {
+        if (!output.hasAllCandidateWords()) return Collections.emptyList();
+        ProtoCandidateWindow.CandidateList list = output.getAllCandidateWords();
         List<ImeCandidate> result = new ArrayList<>(list.getCandidatesCount());
         for (int i = 0; i < list.getCandidatesCount(); i++) {
             ProtoCandidateWindow.CandidateWord word = list.getCandidates(i);

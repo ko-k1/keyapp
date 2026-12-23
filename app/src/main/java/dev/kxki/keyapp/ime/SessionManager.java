@@ -210,7 +210,6 @@ public final class SessionManager {
                 .setEmojiRewriterCapability(ALL_EMOJI)
                 .setCandidatePageSize(9)
                 .setCandidatesSizeLimit(100)
-                .setFillIncognitoCandidateWords(privateMode)
                 .setIsIncognitoMode(privateMode)
                 .build();
     }

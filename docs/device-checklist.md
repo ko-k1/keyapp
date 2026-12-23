@@ -19,6 +19,7 @@ Record one row per device before judging typing quality or latency.
 - [ ] Pointer cancel (incoming call, gesture nav) clears highlights; no stuck key.
 - [ ] Rapid alternating taps produce every kana in order.
 - [ ] Candidate strip scrolls to the focused chip; tapping a chip commits it.
+- [ ] Kana + space, several times: the highlighted chip is always the word in the text and moves one chip per press; also in private mode and for a reading with a user-dictionary word.
 - [ ] Rotation / resize / multi-window keeps the keyboard measurable and tappable.
 - [ ] Backspace repeat deletes; directional delete ranges clear as labeled.
 - [ ] Password field shows private indicator; clipboard capture paused.

@@ -1,8 +1,9 @@
 package dev.kxki.keyapp.ime;
 
 /**
- * Single conversion candidate carrying its Mozc id for selection. Negative ids
- * are local user-dictionary entries. Shared by the engine and the view.
+ * Single conversion candidate carrying its Mozc id for selection; local
+ * user-dictionary entries have ids far below those. Shared by the engine and
+ * the view.
  */
 public final class ImeCandidate {
     public final int id;

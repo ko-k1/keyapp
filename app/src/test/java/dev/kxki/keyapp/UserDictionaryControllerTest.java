@@ -135,7 +135,7 @@ public final class UserDictionaryControllerTest {
                         ProtoCandidateWindow.CandidateWord.newBuilder()
                                 .setId(42).setIndex(0).setKey(key).setValue("火").build();
                 output.setAllCandidateWords(ProtoCandidateWindow.CandidateList.newBuilder()
-                        .setFocusedIndex(0).addCandidates(word));
+                        .addCandidates(word));
             }
             return ProtoCommands.Command.newBuilder().setInput(input).setOutput(output).build();
         }

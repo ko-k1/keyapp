@@ -42,7 +42,10 @@ import dev.kxki.keyapp.userdict.UserDictionaryProvider;
  * session the composition continues as plain kana.
  */
 public final class JapaneseImeController implements TextEngine {
-    /** Negative ids for locally injected user-dictionary candidates. */
+    /**
+     * Ids from here down are locally injected user-dictionary candidates.
+     * Mozc has negative ids too, small ones, for transliterations like ｶﾝｼﾞ.
+     */
     static final int USER_DICT_ID_BASE = -1000000;
     static final int MAX_USER_CANDIDATES = 3;
     static final String USER_DICT_LABEL = "辞書";
@@ -298,7 +301,7 @@ public final class JapaneseImeController implements TextEngine {
 
     @Override public void selectCandidate(int candidateId) {
         queue(() -> {
-            if (candidateId < 0) commitUserCandidate(candidateId);
+            if (candidateId <= USER_DICT_ID_BASE) commitUserCandidate(candidateId);
             else if (sessions.isActive()) project(sessions.submitCandidate(candidateId));
         });
     }
@@ -399,8 +402,8 @@ public final class JapaneseImeController implements TextEngine {
             candidates = Collections.emptyList();
             emitFinish();
         }
-        if (CandidateReader.hasCandidateList(output, privateMode)) {
-            candidates = CandidateReader.read(output, privateMode);
+        if (output.hasAllCandidateWords()) {
+            candidates = CandidateReader.read(output);
         } else if (!output.hasCandidateWindow()) {
             candidates = Collections.emptyList();
         }
@@ -525,11 +528,43 @@ public final class JapaneseImeController implements TextEngine {
 
     private ImeState state() {
         userCandidates = userMatches(composition.reading(), japanese, privateMode);
-        return new ImeState(sessions.isAvailable(), privateMode,
-                merge(userCandidates, candidates), sessions.error());
+        List<ImeCandidate> shown = isConverting()
+                ? appendMissing(userCandidates, candidates) : merge(userCandidates, candidates);
+        return new ImeState(sessions.isAvailable(), privateMode, shown, sessions.error());
     }
 
-    /** User words lead. One that Mozc offers too keeps Mozc's id, so choosing it is learned. */
+    /** Mozc focuses a candidate only once space picked one, never while typing. */
+    private boolean isConverting() {
+        for (ImeCandidate candidate : candidates) if (candidate.focused) return true;
+        return false;
+    }
+
+    /**
+     * Keeps Mozc's order, which space follows: around words moved to the front
+     * the highlight would jump. User words that Mozc does not offer come last.
+     */
+    static List<ImeCandidate> appendMissing(
+            List<ImeCandidate> userWords, List<ImeCandidate> engine) {
+        if (userWords.isEmpty()) return engine;
+        List<ImeCandidate> result = new ArrayList<>(engine);
+        for (ImeCandidate word : userWords) {
+            int index = 0;
+            while (index < engine.size() && !engine.get(index).value.equals(word.value)) index++;
+            if (index == engine.size()) {
+                result.add(word);
+            } else {
+                ImeCandidate same = engine.get(index);
+                result.set(index,
+                        new ImeCandidate(same.id, same.value, word.label, same.focused));
+            }
+        }
+        return result;
+    }
+
+    /**
+     * While typing, user words lead. One that Mozc offers too keeps Mozc's id,
+     * so choosing it is learned.
+     */
     static List<ImeCandidate> merge(List<ImeCandidate> userWords, List<ImeCandidate> engine) {
         if (userWords.isEmpty()) return engine;
         List<ImeCandidate> rest = new ArrayList<>(engine);
