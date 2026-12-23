@@ -78,6 +78,11 @@ public final class EnglishPredictorTest {
         assertTrue(words("on mond").contains("Monday"));
     }
 
+    @Test public void aSingleCapitalIsNotAllCaps() {
+        assertTrue(words("I'") + "", words("I'").contains("I'm"));
+        assertTrue(words("DON'") + "", words("DON'").contains("DON'T"));
+    }
+
     @Test public void aWordTypedTwiceIsSuggestedAndNoLongerCorrected() {
         PersonalLexicon personal = new PersonalLexicon();
         personal.learn("hey", "kohari");

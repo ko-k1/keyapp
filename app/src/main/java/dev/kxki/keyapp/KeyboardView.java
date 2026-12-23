@@ -174,6 +174,11 @@ public final class KeyboardView extends View {
 
     public void resetForInput() { resetForInput(KeyboardMode.initial()); }
 
+    /** A picked word used the one-shot shift. Elsewhere shift is a page, which stays. */
+    public void releaseShift() {
+        if (mode.isEnglishPanel()) setMode(mode.afterCharacter());
+    }
+
     /**
      * Applies service-computed auto-caps. Never fights an explicit caps lock
      * and never touches Japanese/symbol panels.

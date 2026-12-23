@@ -108,10 +108,16 @@ public final class EnglishSuggester {
     /** Drops the answer to any earlier request. */
     public void cancel() { awaited = null; }
 
-    /** Records a word the user finished. The caller checks that learning is allowed. */
+    /**
+     * Records a word the user finished. The caller checks that learning is allowed.
+     * A typo is not recorded, however often it is made: it would soon count as a
+     * word and never be corrected again. Only {@link #trust} can overrule that.
+     */
     public void learn(String previous, String word) {
         run(() -> {
-            if (open()) personal.learn(canonical(previous), canonical(word));
+            if (!open()) return;
+            if (!predictor.isKnown(word, personal) && isTypo(previous, word)) return;
+            personal.learn(canonical(previous), canonical(word));
         });
     }
 
@@ -200,6 +206,10 @@ public final class EnglishSuggester {
     /** The dictionary's spelling, so "The" at a sentence start counts as "the". */
     private String canonical(String word) {
         return word == null ? null : predictor.canonical(word);
+    }
+
+    private boolean isTypo(String previous, String word) {
+        return predictor.predict(word, null, previous, false, null, 1).correction != null;
     }
 
     private void read() {

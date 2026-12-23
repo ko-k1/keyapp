@@ -32,6 +32,7 @@ public final class EnglishTyperTest {
     private File learned;
     private List<ImeCandidate> bar = Collections.emptyList();
     private boolean latin = true;
+    private boolean shifted;
     private long now = 10_000;
 
     private void open(String before) throws IOException {
@@ -48,7 +49,8 @@ public final class EnglishTyperTest {
         typer = self[0] = new EnglishTyper(new EnglishTyper.Host() {
             @Override public InputConnection connection() { return editor.connection(); }
             @Override public boolean isLatinPanel() { return latin; }
-            @Override public boolean isShifted() { return false; }
+            @Override public boolean isShifted() { return shifted; }
+            @Override public void releaseShift() { shifted = false; }
             @Override public void showSuggestions(List<ImeCandidate> next) { bar = next; }
             @Override public void onTextChanged() {}
         }, cache, suggester);
@@ -88,6 +90,18 @@ public final class EnglishTyperTest {
         pick("tomorrow");
         assertEquals("see you tomorrow |", editor.toString());
         assertEquals(3, bar.size());
+    }
+
+    @Test public void pickingUsesUpOneShift() throws IOException {
+        open("");
+        shifted = true;
+        typer.refresh();
+        String first = bar.get(0).value;
+        assertTrue(first, Character.isUpperCase(first.charAt(0)));
+        pick(first);
+        assertFalse(shifted);
+        assertTrue(shown(), shown().chars().anyMatch(Character::isLowerCase)
+                && bar.stream().anyMatch(word -> Character.isLowerCase(word.value.charAt(0))));
     }
 
     @Test public void typingNeverWaitsForTheApp() throws IOException {
@@ -154,6 +168,14 @@ public final class EnglishTyperTest {
         assertEquals("teh |", editor.toString());
         type("teh ");
         assertEquals("teh teh |", editor.toString());
+    }
+
+    @Test public void aTypoMadeOftenIsStillCorrected() throws IOException {
+        open("");
+        type("teh teh teh ");
+        options.autoCorrect = true;
+        type("teh ");
+        assertEquals("teh teh teh the |", editor.toString());
     }
 
     @Test public void theTypedTextCanBeKeptWithOneTap() throws IOException {
@@ -248,6 +270,7 @@ public final class EnglishTyperTest {
             @Override public InputConnection connection() { return plain.connection(); }
             @Override public boolean isLatinPanel() { return true; }
             @Override public boolean isShifted() { return false; }
+            @Override public void releaseShift() {}
             @Override public void showSuggestions(List<ImeCandidate> next) { bar = next; }
             @Override public void onTextChanged() {}
         }, cache, broken);

@@ -26,6 +26,8 @@ public final class EnglishTyper {
         boolean isLatinPanel();
         /** The next letter would be typed in upper case. */
         boolean isShifted();
+        /** The capital was used, as after a typed letter; caps lock stays. */
+        void releaseShift();
         void showSuggestions(List<ImeCandidate> suggestions);
         /** Text before the cursor changed; shift may need an update. */
         void onTextChanged();
@@ -190,6 +192,7 @@ public final class EnglishTyper {
         if (!options.isPrivate) {
             if (id == LITERAL_ID) suggester.trust(word); else suggester.learn(now.newer, word);
         }
+        host.releaseShift();
         changed();
     }
 
