@@ -28,6 +28,8 @@
     <string name="key_fade">キー押下アニメーション</string>
     <string name="section_setup">セットアップ</string>
     <string name="section_privacy">プライバシー</string>
+    <string name="section_japanese">日本語入力</string>
+    <string name="better_sentences">文に合う変換を優先（端末内の言語モデル）</string>
     <string name="section_english">英語入力</string>
     <string name="section_appearance">外観と操作感</string>
     <string name="section_dictionary">辞書</string>

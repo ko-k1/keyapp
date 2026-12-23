@@ -1,6 +1,7 @@
 package dev.kxki.keyapp;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -8,7 +9,9 @@ import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -27,6 +30,10 @@ import dev.kxki.keyapp.ime.SessionManager;
 import dev.kxki.keyapp.ime.TextEngine;
 import dev.kxki.keyapp.kana.KanaTable;
 import dev.kxki.keyapp.keyboard.DeleteRange;
+import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
+import dev.kxki.keyapp.rerank.MitsumeRanker;
+import dev.kxki.keyapp.rerank.Phrase;
+import dev.kxki.keyapp.rerank.SentenceRanker;
 import dev.kxki.keyapp.userdict.SharedPreferencesUserDictionary;
 import dev.kxki.keyapp.userdict.UserDictionaryEntry;
 import dev.kxki.keyapp.userdict.UserDictionaryProvider;
@@ -50,6 +57,12 @@ public final class JapaneseImeController implements TextEngine {
     static final int USER_DICT_ID_BASE = -1000000;
     static final int MAX_USER_CANDIDATES = 3;
     static final String USER_DICT_LABEL = "辞書";
+    /** Id of a sentence the ranker put together that Mozc does not offer as a whole. */
+    static final int RANKED_ID = USER_DICT_ID_BASE + 1;
+    /** After this long the list may be in use; it does not change under a finger. */
+    private static final long LATEST_RANKING_NANOS = 200_000_000L;
+    /** What is remembered of the text in front, in UTF-16 units. */
+    private static final int MAX_CONTEXT = 80;
 
     private final SessionManager sessions;
     private final ImeListener listener;
@@ -57,10 +70,13 @@ public final class JapaneseImeController implements TextEngine {
     private final Executor callbacks;
     private final ExecutorService ownedExecutor;
     private final UserDictionaryProvider userDictionary;
+    private final SentenceRanker ranker;
     /** Identifies the editor and composition; edits of older ones are dropped. */
     private final AtomicLong currentToken = new AtomicLong();
     /** Steps whose edits have not reached the editor yet. */
     private final AtomicInteger undelivered = new AtomicInteger();
+    /** Steps that have not started yet. */
+    private final AtomicInteger waiting = new AtomicInteger();
 
     /** Caller's thread: the last {@link #setJapanese} of this editor. */
     private boolean wantsJapanese;
@@ -77,11 +93,40 @@ public final class JapaneseImeController implements TextEngine {
     private EditBatch batch;
     private boolean stateChanged;
     private long stepToken;
+    /** How many of {@link #candidates}, from the first, come from the user. */
+    private int userLead;
+    /** The reading the ranker was asked about last, and when it was first shown. */
+    private String rankedReading = "";
+    private long readingShownAt;
+    /** The ranker's answer when it differs from Mozc's choice, otherwise null. */
+    private Ranking ranking;
+    /** What KeyApp itself has just written in front of the composition. */
+    private final StringBuilder context = new StringBuilder();
+
+    /** A better choice of phrases for one reading. */
+    private static final class Ranking {
+        final String reading;
+        final List<Phrase> phrases;
+        final int[] choice;
+        final String mozcs;
+        final String text;
+
+        Ranking(String reading, List<Phrase> phrases, int[] choice) {
+            this.reading = reading;
+            this.phrases = phrases;
+            this.choice = choice;
+            this.mozcs = Phrase.text(phrases, null);
+            this.text = Phrase.text(phrases, choice);
+        }
+    }
 
     public JapaneseImeController(Context context, ImeListener listener) {
         this.sessions = new SessionManager(new MozcEngine(context));
         this.listener = listener;
         this.userDictionary = new SharedPreferencesUserDictionary(context);
+        SharedPreferences preferences = KeyboardPrefsRepository.prefs(context);
+        this.ranker = new MitsumeRanker(context,
+                () -> KeyboardPrefsRepository.betterSentencesEnabled(preferences));
         this.ownedExecutor = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "KeyApp-Mozc");
             thread.setDaemon(true);
@@ -97,11 +142,17 @@ public final class JapaneseImeController implements TextEngine {
 
     public JapaneseImeController(ImeTransport transport, ImeListener listener, Executor serial,
             Executor callbacks, UserDictionaryProvider userDictionary) {
+        this(transport, listener, serial, callbacks, userDictionary, SentenceRanker.NONE);
+    }
+
+    public JapaneseImeController(ImeTransport transport, ImeListener listener, Executor serial,
+            Executor callbacks, UserDictionaryProvider userDictionary, SentenceRanker ranker) {
         this.sessions = new SessionManager(transport);
         this.listener = listener;
         this.serial = serial;
         this.callbacks = callbacks;
         this.userDictionary = userDictionary == null ? emptyUserDictionary() : userDictionary;
+        this.ranker = ranker;
         this.ownedExecutor = null;
     }
 
@@ -122,6 +173,7 @@ public final class JapaneseImeController implements TextEngine {
             japanese = false;
             privateMode = isPrivate;
             clearAll();
+            forgetText();
             sessions.open();
         });
         return token;
@@ -133,6 +185,8 @@ public final class JapaneseImeController implements TextEngine {
         configure(!enabled, () -> {
             if (!enabled) finishCurrent();
             japanese = enabled;
+            forgetText();
+            if (enabled) ranker.prepare();
             if (enabled) ensureSession();
             stateChanged = true;
         });
@@ -142,6 +196,7 @@ public final class JapaneseImeController implements TextEngine {
         configure(true, () -> {
             privateMode = enabled;
             stateChanged = true;
+            forgetText();
             if (sessions.isActive() && !sessions.applyPrivacy(enabled, userWords())) {
                 // Typing on without suggestions beats learning a secret.
                 sessions.deleteSession();
@@ -153,6 +208,7 @@ public final class JapaneseImeController implements TextEngine {
     @Override public void finish() {
         configure(true, () -> {
             finishCurrent();
+            forgetText();
             sessions.saveLearning();
         });
     }
@@ -167,6 +223,7 @@ public final class JapaneseImeController implements TextEngine {
                 dismissSuggestions();
             }
             clearAll();
+            forgetText();
         });
         return token;
     }
@@ -178,12 +235,14 @@ public final class JapaneseImeController implements TextEngine {
             sessions.deleteSession();
             japanese = false;
             clearAll();
+            forgetText();
             sessions.saveLearning();
         });
     }
 
     @Override public void close() {
         abandon();
+        ranker.close();
         if (ownedExecutor != null) ownedExecutor.shutdown();
     }
 
@@ -219,6 +278,7 @@ public final class JapaneseImeController implements TextEngine {
             if (!inJapaneseMode || !japanese || composition.isEmpty()) {
                 // Mozc would only dismiss its suggestions; the editor has to delete.
                 finishCurrent();
+                forgetText();
                 emit(token -> listener.onBackspace(token));
                 return;
             }
@@ -243,6 +303,7 @@ public final class JapaneseImeController implements TextEngine {
         if (horizontal == 0 && vertical == 0) return;
         queue(() -> {
             if (composition.isEmpty()) {
+                forgetText();
                 emit(token -> listener.onEditorCursorMove(token, horizontal, vertical));
                 return;
             }
@@ -268,6 +329,7 @@ public final class JapaneseImeController implements TextEngine {
         queue(() -> {
             finishCurrent();
             emitFinish();
+            forgetText();
             emit(token -> listener.onDeleteRange(token, range));
         });
     }
@@ -282,7 +344,10 @@ public final class JapaneseImeController implements TextEngine {
                 return;
             }
             if (!hadSession) restoreReading();
-            if (sessions.isActive()) project(sessions.press(ProtoCommands.KeyEvent.SpecialKey.SPACE));
+            if (!sessions.isActive()) return;
+            Ranking better = ranking();
+            project(better == null ? sessions.press(ProtoCommands.KeyEvent.SpecialKey.SPACE)
+                    : convertAs(better));
         });
     }
 
@@ -302,6 +367,7 @@ public final class JapaneseImeController implements TextEngine {
                 return;
             }
             dismissSuggestions();
+            forgetText();
             emit(token -> listener.onEditorAction(token));
         });
     }
@@ -309,6 +375,7 @@ public final class JapaneseImeController implements TextEngine {
     @Override public void selectCandidate(int candidateId) {
         queue(() -> {
             if (candidateId <= USER_DICT_ID_BASE) commitUserCandidate(candidateId);
+            else if (candidateId == RANKED_ID) commitRanked();
             else if (sessions.isActive()) project(sessions.submitCandidate(candidateId));
         });
     }
@@ -358,15 +425,174 @@ public final class JapaneseImeController implements TextEngine {
     private void commitUserCandidate(int candidateId) {
         for (ImeCandidate candidate : userCandidates) {
             if (candidate.id != candidateId || candidate.value.isEmpty()) continue;
-            if (sessions.isActive()) {
-                sessions.send(ProtoCommands.SessionCommand.CommandType.REVERT);
-                resetContext();
-            }
-            clearAll();
-            emitCommit(candidate.value);
-            emitFinish();
+            commitInstead(candidate.value);
             return;
         }
+    }
+
+    /** Commits a text that Mozc does not know as a conversion of the reading. */
+    private void commitInstead(String text) {
+        if (sessions.isActive()) {
+            sessions.send(ProtoCommands.SessionCommand.CommandType.REVERT);
+            resetContext();
+        }
+        clearAll();
+        emitCommit(text);
+        emitFinish();
+    }
+
+    // ----------------------------------------------------------------- ranking
+
+    /**
+     * Has the ranker look at a new reading, once it is on the screen. Mozc's
+     * order is shown right away and the answer follows; while keys are waiting
+     * the question would be outdated before it is asked.
+     */
+    private void askRanker(long token) {
+        String reading = composition.reading();
+        if (reading.equals(rankedReading) || waiting.get() > 0 || !isCurrent(token)) return;
+        ranking = null;
+        rankedReading = reading;
+        // One kana says too little, and behind the cursor Mozc converts nothing.
+        if (!japanese || !ranker.isAvailable() || !sessions.isActive() || isConverting()
+                || reading.length() < 2 || composition.readingCursor() < reading.length()) return;
+        List<Phrase> phrases = sessions.phrases().read(reading);
+        List<UserDictionaryEntry> words = privateMode ? Collections.emptyList() : userWords();
+        phrases.replaceAll(phrase -> keepRegistered(phrase, words));
+        for (Phrase phrase : phrases) {
+            if (phrase.size() == 1) continue;
+            ask(token, reading, phrases);
+            return;
+        }
+    }
+
+    /** Mozc converts with the words of the user dictionary but does not say where. */
+    private static Phrase keepRegistered(Phrase phrase, List<UserDictionaryEntry> words) {
+        Set<String> theirs = new HashSet<>();
+        for (UserDictionaryEntry word : words) {
+            if (word == null || !phrase.reading.contains(word.reading)) continue;
+            for (int i = 0; i < phrase.size(); i++) {
+                if (phrase.option(i).contains(word.word)) theirs.add(phrase.option(i));
+            }
+        }
+        return theirs.contains(phrase.mozcs()) ? phrase.checked(theirs) : phrase;
+    }
+
+    private void ask(long token, String reading, List<Phrase> phrases) {
+        ranker.rank(context.toString(), phrases, choice ->
+                queue(token, false, false, () -> answer(reading, phrases, choice)));
+    }
+
+    private void answer(String reading, List<Phrase> phrases, int[] choice) {
+        if (!reading.equals(composition.reading()) || isConverting()
+                || System.nanoTime() - readingShownAt > LATEST_RANKING_NANOS) return;
+        List<Phrase> checked = new ArrayList<>(phrases);
+        boolean isMozcs = true;
+        boolean isNews = false;
+        for (int i = 0; i < choice.length; i++) {
+            if (choice[i] == 0) continue;
+            isMozcs = false;
+            if (phrases.get(i).isChecked) continue;
+            Phrase phrase = phrases.get(i);
+            checked.set(i, phrase.checked(sessions.phrases().usersWords(phrase.reading)));
+            isNews |= checked.get(i).size() < phrase.size();
+        }
+        if (isMozcs) return;
+        if (isNews) {
+            // Mozc's choice is a word of the user, others are out of the question.
+            ask(stepToken, reading, checked);
+            return;
+        }
+        ranking = new Ranking(reading, phrases, choice);
+        stateChanged = true;
+    }
+
+    /** The better choice for what is composed right now, or null. */
+    private Ranking ranking() {
+        return ranking != null && !isConverting() && ranking.reading.equals(composition.reading())
+                ? ranking : null;
+    }
+
+    /**
+     * The better sentence takes the place of Mozc's own, behind what the user
+     * typed before. When Mozc would rather complete a single word than convert
+     * it, there is no such place and the list stays.
+     */
+    private static List<ImeCandidate> insertRanked(
+            Ranking better, List<ImeCandidate> engine, int userLead) {
+        if (better == null) return engine;
+        int own = indexOf(engine, better.mozcs);
+        if (own < 0 && better.phrases.size() == 1) return engine;
+        int place = Math.max(own, Math.min(userLead, engine.size()));
+        int offered = indexOf(engine, better.text);
+        if (offered >= 0 && offered <= place) return engine;
+        List<ImeCandidate> result = new ArrayList<>(engine);
+        result.add(place, offered >= 0 ? result.remove(offered)
+                : new ImeCandidate(RANKED_ID, better.text, "", false));
+        return result;
+    }
+
+    private static int indexOf(List<ImeCandidate> list, String value) {
+        for (int i = 0; i < list.size(); i++) if (list.get(i).value.equals(value)) return i;
+        return -1;
+    }
+
+    /**
+     * Converts and gives each phrase the better choice, with the first phrase
+     * in focus as after space. Where Mozc splits the reading differently now,
+     * its own conversion stands.
+     */
+    private ProtoCommands.Command convertAs(Ranking better) {
+        ProtoCommands.Command shown = sessions.press(ProtoCommands.KeyEvent.SpecialKey.SPACE);
+        int count = better.phrases.size();
+        int last = count - 1;
+        while (last > 0 && better.choice[last] == 0) last--;
+        for (int i = 0; i < count && SessionManager.succeeded(shown); i++) {
+            ProtoCommands.Preedit preedit = shown.getOutput().getPreedit();
+            if (preedit.getSegmentCount() != count
+                    || !preedit.getSegment(i).getKey().equals(better.phrases.get(i).reading)) {
+                return shown;
+            }
+        }
+        for (int i = 0; i <= last && SessionManager.succeeded(shown); i++) {
+            if (i > 0) shown = sessions.press(ProtoCommands.KeyEvent.SpecialKey.RIGHT);
+            if (better.choice[i] == 0 || !SessionManager.succeeded(shown)) continue;
+            String wanted = better.phrases.get(i).option(better.choice[i]);
+            int at = indexOf(CandidateReader.read(shown.getOutput()), wanted);
+            if (at < 0) continue;
+            shown = sessions.highlightCandidate(
+                    shown.getOutput().getAllCandidateWords().getCandidates(at).getId());
+        }
+        for (int i = 0; i < last && SessionManager.succeeded(shown); i++) {
+            shown = sessions.press(ProtoCommands.KeyEvent.SpecialKey.LEFT);
+        }
+        return shown;
+    }
+
+    /** Through Mozc, so that it learns the choice; the text is the one that was shown. */
+    private void commitRanked() {
+        Ranking better = ranking();
+        if (better == null) return;
+        ProtoCommands.Command shown = sessions.isActive() ? convertAs(better) : null;
+        if (SessionManager.succeeded(shown)) {
+            StringBuilder text = new StringBuilder();
+            for (ProtoCommands.Preedit.Segment segment : shown.getOutput().getPreedit().getSegmentList()) {
+                text.append(segment.getValue());
+            }
+            if (text.toString().equals(better.text)) {
+                project(sessions.send(ProtoCommands.SessionCommand.CommandType.SUBMIT));
+                return;
+            }
+        }
+        commitInstead(better.text);
+    }
+
+    /** The text in front is not known any more, and nothing of it is kept. */
+    private void forgetText() {
+        context.setLength(0);
+        ranking = null;
+        rankedReading = "";
+        ranker.forget();
     }
 
     // ------------------------------------------------------------------ engine
@@ -395,6 +621,7 @@ public final class JapaneseImeController implements TextEngine {
         if (output.getDeletionRange().getLength() > 0) {
             int length = output.getDeletionRange().getLength();
             emitFinish();
+            forgetText();
             emit(token -> listener.onDeleteBefore(token, length));
         }
         if (!output.getResult().getValue().isEmpty()) {
@@ -411,6 +638,7 @@ public final class JapaneseImeController implements TextEngine {
         }
         if (output.hasAllCandidateWords()) {
             candidates = CandidateReader.read(output);
+            userLead = CandidateReader.leadingUsers(output);
         } else if (!output.hasCandidateWindow()) {
             candidates = Collections.emptyList();
         }
@@ -480,7 +708,11 @@ public final class JapaneseImeController implements TextEngine {
     }
 
     private void emitCommit(String text) {
-        if (!text.isEmpty()) emit(token -> listener.onCommit(token, text));
+        if (text.isEmpty()) return;
+        emit(token -> listener.onCommit(token, text));
+        if (privateMode) return;
+        context.append(text);
+        context.delete(0, Math.max(0, context.length() - MAX_CONTEXT));
     }
 
     private void emitFinish() {
@@ -513,22 +745,29 @@ public final class JapaneseImeController implements TextEngine {
      *              After {@link #close} there is no thread left and nothing happens
      */
     private void queue(boolean edits, boolean always, Runnable step) {
-        long token = currentToken.get();
+        queue(currentToken.get(), edits, always, step);
+    }
+
+    private void queue(long token, boolean edits, boolean always, Runnable step) {
         if (edits) undelivered.incrementAndGet();
+        waiting.incrementAndGet();
         try {
             serial.execute(() -> run(token, edits, always, step));
         } catch (RejectedExecutionException closed) {
+            waiting.decrementAndGet();
             if (edits) undelivered.decrementAndGet();
         }
     }
 
     private void run(long token, boolean edits, boolean always, Runnable step) {
+        waiting.decrementAndGet();
         EditBatch result = new EditBatch();
         if (always || isCurrent(token)) {
             batch = result;
             stepToken = token;
             stateChanged = false;
             step.run();
+            if (!publishedReading.equals(composition.reading())) readingShownAt = System.nanoTime();
             publishedReading = composition.reading();
             if (stateChanged) result.setState(state());
         }
@@ -536,6 +775,7 @@ public final class JapaneseImeController implements TextEngine {
             if (edits) undelivered.decrementAndGet();
             result.deliver(listener, token, () -> isCurrent(token));
         });
+        askRanker(token);
     }
 
     private boolean isCurrent(long token) { return currentToken.get() == token; }
@@ -543,7 +783,8 @@ public final class JapaneseImeController implements TextEngine {
     private ImeState state() {
         userCandidates = userMatches(composition.reading(), japanese, privateMode);
         List<ImeCandidate> shown = isConverting()
-                ? appendMissing(userCandidates, candidates) : merge(userCandidates, candidates);
+                ? appendMissing(userCandidates, candidates)
+                : merge(userCandidates, insertRanked(ranking(), candidates, userLead));
         return new ImeState(sessions.isAvailable(), privateMode, shown, sessions.error());
     }
 

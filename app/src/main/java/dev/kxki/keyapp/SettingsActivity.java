@@ -33,7 +33,7 @@ import dev.kxki.keyapp.onboarding.OnboardingActivity;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 import dev.kxki.keyapp.prefs.PrefsKeys;
 
-/** Settings in sections: setup, privacy, English, dictionary, look, layout, maintenance. */
+/** Settings in sections: setup, privacy, Japanese, English, dictionary, look, layout, maintenance. */
 public final class SettingsActivity extends Activity {
     private LinearLayout root;
     private SharedPreferences preferences;
@@ -65,6 +65,11 @@ public final class SettingsActivity extends Activity {
         addSection(R.string.section_privacy);
         addSwitch(R.string.always_private, KeyboardPrefsRepository.isManualPrivate(preferences),
                 KeyboardPrefsRepository::setManualPrivate);
+
+        addSection(R.string.section_japanese);
+        addSwitch(R.string.better_sentences,
+                KeyboardPrefsRepository.betterSentencesEnabled(preferences),
+                KeyboardPrefsRepository::setBetterSentencesEnabled);
 
         addSection(R.string.section_english);
         addSwitch(R.string.english_suggestions,

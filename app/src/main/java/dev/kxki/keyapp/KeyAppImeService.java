@@ -203,8 +203,9 @@ public final class KeyAppImeService extends InputMethodService
             // A key on its way brings its own cursor, which wins.
             if (controller.isIdle()) controller.placeCursor(composing.cursorInCodePoints());
         } else if (moved && !composing.isActive() && controller.isIdle()
-                && state != null && !state.candidates.isEmpty()) {
-            // Suggestions for the next word made sense at the old position only.
+                && (keyboard.mode().japanese || state != null && !state.candidates.isEmpty())) {
+            // Suggestions for the next word made sense at the old position only,
+            // and the text in front of the cursor is another one now.
             activeToken = controller.resetComposition();
         }
         if (!moved) return;

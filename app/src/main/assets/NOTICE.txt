@@ -264,6 +264,18 @@ Copyright (C) 2015-2019 Toshinori Sato (@overlast)
 
 ---
 
+Files: assets/ranker/ranker.lm
+
+The model that chooses between Mozc's conversions is the character language
+model of Mitsume v1 nano (https://huggingface.co/sizumita/mitsume-v1-nano,
+revision 439969321d08f1a198bb0ce77cb933d98b35bd3f; engine at
+https://github.com/sizumita/mitsume-engine).
+Licensed under the Apache License, Version 2.0 (full text below).
+Modified: taken out of the bundle and converted to 8-bit weights with
+scripts/build-ranker-model.py. No other part of Mitsume is contained.
+
+---
+
 Files: assets/english/en_US.model
 
 KeyApp's English suggestion model contains counts derived from two sources and

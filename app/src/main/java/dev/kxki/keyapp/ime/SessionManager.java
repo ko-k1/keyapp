@@ -28,6 +28,7 @@ public final class SessionManager {
     private static final int ALL_EMOJI = 7;
 
     private final ImeTransport transport;
+    private final PhraseReader phrases = new PhraseReader(this);
     private long sessionId;
     private long revision;
     private boolean privateMode;
@@ -53,7 +54,11 @@ public final class SessionManager {
     /** Forgets the session id without telling Mozc (used after failed commands). */
     public void invalidate() { sessionId = 0; }
 
+    /** Reads conversions without touching the session of the composition. */
+    public PhraseReader phrases() { return phrases; }
+
     public void deleteSession() {
+        phrases.close();
         if (isActive()) {
             evaluate(ProtoCommands.Input.newBuilder()
                     .setType(ProtoCommands.Input.CommandType.DELETE_SESSION)
@@ -147,6 +152,13 @@ public final class SessionManager {
     public ProtoCommands.Command submitCandidate(int candidateId) {
         return send(ProtoCommands.SessionCommand.newBuilder()
                 .setType(ProtoCommands.SessionCommand.CommandType.SUBMIT_CANDIDATE)
+                .setId(candidateId));
+    }
+
+    /** Puts a candidate in the place of the focused phrase; the conversion goes on. */
+    public ProtoCommands.Command highlightCandidate(int candidateId) {
+        return send(ProtoCommands.SessionCommand.newBuilder()
+                .setType(ProtoCommands.SessionCommand.CommandType.HIGHLIGHT_CANDIDATE)
                 .setId(candidateId));
     }
 
@@ -246,7 +258,7 @@ public final class SessionManager {
         return evaluate(input(ProtoCommands.Input.CommandType.SEND_COMMAND).setCommand(command));
     }
 
-    private ProtoCommands.Command evaluate(ProtoCommands.Input.Builder input) {
+    ProtoCommands.Command evaluate(ProtoCommands.Input.Builder input) {
         ProtoCommands.Command result = transport.evaluate(
                 ProtoCommands.Command.newBuilder().setInput(input).build());
         if (!privateMode && result != null && result.getOutput().hasResult()) {
@@ -255,7 +267,7 @@ public final class SessionManager {
         return result;
     }
 
-    private ProtoCommands.Input.Builder input(ProtoCommands.Input.CommandType type) {
+    ProtoCommands.Input.Builder input(ProtoCommands.Input.CommandType type) {
         ProtoCommands.Input.Builder input = ProtoCommands.Input.newBuilder()
                 .setType(type)
                 .setRequest(request(privateMode))

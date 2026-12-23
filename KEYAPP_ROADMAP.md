@@ -113,7 +113,7 @@ No P0 issue is confirmed by this static review.
 ### KAI-08 — Establish candidate-quality baselines before custom ranking
 
 - **Priority:** P2
-- **Status:** Baseline measured on the live library (2026-12-23, see KAI-12); no reranker added per non-goals. The corpus and its runner are not in the repository yet.
+- **Status:** Baseline measured on the live library (2026-12-23, see KAI-12). A bounded reranker followed with KAI-16: measured before and after, off in one switch, nothing learned or used as context in private fields. The corpus and its runner are not in the repository yet.
 - **Area:** `ime/CandidateReader.java`, `JapaneseImeController.displayedCandidates()`, user dictionary
 - **Observation:** Mozc candidate order is preserved, while local user-dictionary matches are merged ahead of Mozc candidates. The current merge does not appear to use a measured per-user selection-frequency ranking.
 - **Risk:** Adding a custom ranker before measuring the baseline could degrade Mozc's ranking and make results less predictable.
@@ -217,6 +217,36 @@ No P0 issue is confirmed by this static review.
 - **User words:** Mozc dropped the import command. The words are now written to the engine's `user_dictionary.db`, followed by a reload that is waited for (under 10 ms with 201 words), so a private field has none of them from the first key. A reload also reads the learned history again, therefore unsaved learning is saved first.
 - **Known limit, not new:** Google's `libmozc.so` needs unwinder symbols that Android's libc has since Android 11. On Android 8 to 10 it most likely does not load and KeyApp stays kana-only; found by reading the symbols, not tried on such a device.
 
+### KAI-16 — 2026-12-23 Better sentences with a language model on top of Mozc (record of changed behavior)
+
+- **Status:** Implemented. Unit tests, androidTest classes and runs of the controller and the whole service pass on the phone's own runtime with the real engine, dictionary and model. Not yet installed and tried by hand.
+- **What it does:** Mozc stays the engine. For each phrase of its conversion the character model of Mitsume v1 nano weighs Mozc's first ten options, and the best combination takes the place of Mozc's own sentence, in the bar and after space. It can only choose what Mozc offers; emoji, digits, brackets and words for a similar reading are never its choice. Picking the sentence goes through Mozc, which learns it as usual.
+- **Quality** (first candidate after typing, %; no text in front unless noted):
+
+  | Test set | Mozc | With the model | Better / worse |
+  |---|---|---|---|
+  | AJIMEE-Bench, 200 hard sentences | 55.0 | **77.0** | +45 / −1 |
+  | the same with the text in front, 100 items have one | 55.0 | **80.0** | +52 / −2 |
+  | Anthy corpus.1, 1,668 sentences | 65.2 | **71.0** | +113 / −16 |
+  | Mozc's own evaluation, 306 | 75.8 | **86.3** | +35 / −3 |
+  | Names and terms, 120 | 95.8 | **97.5** | +2 / −0 |
+  | Everyday words, 177 | 96.0 | **97.7** | +3 / −0 |
+  | Everyday sentences, 28 | 78.6 | **89.3** | +3 / −0 |
+
+  About two thirds of the 16 in the Anthy row are equally good or better spellings (病気を直す → 治す).
+
+  The weights were tuned on half of the sets (a sixth of Anthy; AJIMEE only watched). On the other half: Anthy 62.2 → 70.1, Mozc's evaluation 77.1 → 86.3, everyday words 97.7 → 97.7. The Anthy and "in front" rows come from the scorer alone, the others from typing key by key into the controller.
+- **Mozc's order counts.** Left to itself the model prefers rare homophones and plain kana when there is no context: everyday words fell from 96 to 59 %. So another option needs a clearly better score, plain kana an even better one, and a lone word a margin on top.
+- **The user's own words** are never replaced by words they have not used, however much more common those are: neither what Mozc learned from typing nor the user dictionary (規久知さん does not become 菊池さん). Between two words the user has both used, the context decides. Sentences typed before stay in front.
+- **Typed kana stay as typed.** Mozc also offers words for a similar reading (ですが for ですか) and names the reading of the stem only, so the kana around it are compared with the keys.
+- **Can be switched off** in the settings under Japanese input; that applies from the next key and leaves no extra work.
+- **Typing does not wait.** Mozc's list appears as before; the model works on a thread of its own and its answer changes the list only while the reading is the same, nothing is being converted and at most 200 ms have passed, so nothing moves under a finger. On the development phone the answer came about 10 ms after the key (median; 95 % within 30 ms), for the long AJIMEE sentences about 20 ms (95 % within 90 ms; 11 to 26 of 5,820 keys missed the limit). A slower phone misses it more often and then shows Mozc's order.
+- **Cost:** the APK grows by 9.3 MB, memory by about 8 MB plus the mapped model. After each key a second Mozc session reads the phrases, about 2 ms, after the key is on the screen and only when no other key waits.
+- **Privacy:** everything stays on the device. As context the model gets at most the last 40 characters that KeyApp itself has just written in the same place, never the app's text; nothing in private fields. It is dropped when the field, the cursor position or the mode changes.
+- **Correctness of the scorer:** `native/ranker.c` is an own implementation without dependencies. Unquantised its scores equal those of Mitsume's engine to 0.0002; 8-bit weights change them by 0.5 on average and the results not measurably. Tested with random and damaged requests and files under bounds and undefined-behavior checks; AddressSanitizer does not run in proot.
+- **Limits:** arm64 only; on x86 emulators Mozc's order stays. A phrase boundary that Mozc gets wrong stays wrong. Phones without the dot-product instructions (before about 2018) need three times as long.
+- **Looked at and not taken:** Mitsume's own converter with its 158 MB dictionary, which would replace Mozc. Re-ordering only the sentences Mozc lists, which could gain 4 points on AJIMEE at most.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline
@@ -260,7 +290,7 @@ No P0 issue is confirmed by this static review.
 
 - [x] Resolve KAI-04 learning-clear lifecycle behavior.
 - [ ] Complete KAI-08 candidate-quality baseline.
-- [ ] Decide whether custom ranking has enough evidence to justify implementation.
+- [x] Decide whether custom ranking has enough evidence to justify implementation (it has, see KAI-16).
 - [ ] Complete KAI-09 build/release checks.
 - [ ] Add KAI-10 diagnostics if fallback confusion is observed.
 

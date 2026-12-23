@@ -27,6 +27,8 @@
     <string name="key_fade">Key press fade animation</string>
     <string name="section_setup">Setup</string>
     <string name="section_privacy">Privacy</string>
+    <string name="section_japanese">Japanese input</string>
+    <string name="better_sentences">Pick better sentences (language model on this device)</string>
     <string name="section_english">English input</string>
     <string name="section_appearance">Appearance and feel</string>
     <string name="section_dictionary">Dictionary</string>

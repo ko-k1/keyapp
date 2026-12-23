@@ -31,6 +31,22 @@ public final class CandidateReader {
         return result;
     }
 
+    /** The word comes from the user: typed before, or in the user dictionary. */
+    static boolean isUsers(ProtoCandidateWindow.CandidateWord word) {
+        return word.getAttributesList().contains(ProtoCandidateWindow.CandidateAttribute.USER_HISTORY)
+                || word.getAttributesList().contains(
+                        ProtoCandidateWindow.CandidateAttribute.USER_DICTIONARY);
+    }
+
+    /** How many candidates at the front of the list come from the user. */
+    public static int leadingUsers(ProtoCommands.Output output) {
+        List<ProtoCandidateWindow.CandidateWord> words =
+                output.getAllCandidateWords().getCandidatesList();
+        int count = 0;
+        while (count < words.size() && isUsers(words.get(count))) count++;
+        return count;
+    }
+
     public static List<ImeCandidate> updateFocus(
             List<ImeCandidate> source, ProtoCandidateWindow.CandidateWindow window) {
         Integer focusedId = null;

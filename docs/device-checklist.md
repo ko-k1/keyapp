@@ -21,6 +21,9 @@ Record one row per device before judging typing quality or latency.
 - [ ] Fast typing with both thumbs, the next key pressed before the last one is released: letters come out in the order they were pressed. Hold shift and tap a letter: one capital.
 - [ ] Candidate strip scrolls to the focused chip; tapping a chip commits it.
 - [ ] Kana + space, several times: the highlighted chip is always the word in the text and moves one chip per press; also in private mode and for a reading with a user-dictionary word.
+- [ ] Type あめがふっているのでかさをもっていきます at normal speed: the first candidate becomes 雨が降っているので…, space converts to the same, and the bar does not flicker or change under the finger. On an older phone too: typing stays as quick as before.
+- [ ] Pick another candidate for a word a few times: it stays in front afterwards, also inside a sentence. Register a rare spelling of a name in the user dictionary: sentences keep it.
+- [ ] Settings, Japanese input: switch the better sentences off; the same sentence now starts with 雨が振っているので….
 - [ ] Rotation / resize / multi-window keeps the keyboard measurable and tappable.
 - [ ] Backspace repeat deletes; directional delete ranges clear as labeled.
 - [ ] Password field shows private indicator; clipboard capture paused.

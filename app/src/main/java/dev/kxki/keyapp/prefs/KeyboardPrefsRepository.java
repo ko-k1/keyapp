@@ -216,6 +216,15 @@ public final class KeyboardPrefsRepository {
         preferences.edit().putBoolean(PrefsKeys.AUTO_CORRECT, enabled).apply();
     }
 
+    /** Whether a language model may choose among Mozc's conversions. */
+    public static boolean betterSentencesEnabled(SharedPreferences preferences) {
+        return preferences.getBoolean(PrefsKeys.BETTER_SENTENCES, true);
+    }
+
+    public static void setBetterSentencesEnabled(SharedPreferences preferences, boolean enabled) {
+        preferences.edit().putBoolean(PrefsKeys.BETTER_SENTENCES, enabled).apply();
+    }
+
     public static boolean lastJapanese(SharedPreferences preferences) {
         return preferences.getBoolean(PrefsKeys.LAST_JAPANESE, false);
     }

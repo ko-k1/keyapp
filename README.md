@@ -6,7 +6,9 @@ Offline Android keyboard with raw US QWERTY and Japanese 12-key flick input.
 
 - English QWERTY with offline suggestions: completions, typo fixes and next
   words, plus optional auto-correction (off by default, undone by backspace)
-- Japanese 12-key flick input with local Mozc kana-to-kanji conversion
+- Japanese 12-key flick input with local Mozc kana-to-kanji conversion; a small
+  language model picks the better sentence among Mozc's own candidates (can be
+  switched off)
 - Candidate strip that a swipe down (or its arrow) opens into a grid over the
   keys, and local adaptive learning
 - Automatic private mode for sensitive fields plus a manual privacy toggle
@@ -25,6 +27,12 @@ particles after a word). The dictionary is extended with
 run `scripts/refresh-mozc-prebuilts.sh` to rebuild and verify `libmozc.so`
 and `mozc.data` before normal distribution builds. The data alone also builds
 on arm64, with `scripts/build-mozc-data.sh`.
+
+The model that chooses between Mozc's conversions,
+`app/src/main/assets/ranker/ranker.lm`, is made from Mitsume v1 nano by
+`scripts/build-ranker-model.py`. The code that runs it is `native/ranker.c`;
+after a change there, `scripts/build-ranker.sh` rebuilds `libranker.so` (clang of
+the NDK or of Termux). It exists for arm64 only. Without it, Mozc's order stays.
 
 The English model `app/src/main/assets/english/en_US.model` is built by
 `scripts/build-english-model.py`; its header names the input files, their
