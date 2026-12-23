@@ -59,6 +59,18 @@ public final class InputConnectionOpsTest {
         assertEquals(0, fake.deletedAfter);
     }
 
+    /** Editors add the requested length to the cursor position, which must not overflow. */
+    @Test public void deleteRangeWorksWithTheCursorInsideTheText() {
+        String[] left = {"hello|", "| world", "|"};
+        DeleteRange[] ranges = {DeleteRange.TO_END, DeleteRange.TO_START, DeleteRange.ALL};
+        for (int i = 0; i < ranges.length; i++) {
+            FakeEditor editor = new FakeEditor("hello world");
+            editor.moveTo(5);
+            InputConnectionOps.deleteRange(editor.connection(), ranges[i]);
+            assertEquals(left[i], editor.toString());
+        }
+    }
+
     @Test public void horizontalMoveStopsAtTextStart() {
         FakeConnection fake = new FakeConnection("ab");
         assertEquals(-2, InputConnectionOps.clampHorizontal(fake.proxy(), -5));

@@ -14,6 +14,12 @@ import java.text.BreakIterator;
 
 /** Small helpers for driving an {@link InputConnection} from IME callbacks. */
 public final class InputConnectionOps {
+    /**
+     * "All of the text". Not Integer.MAX_VALUE: up to Android 13 editors add
+     * the cursor position to it, which overflows and crashes the app.
+     */
+    private static final int WHOLE_TEXT = Integer.MAX_VALUE / 2;
+
     private InputConnectionOps() {}
 
     /** Sets composing text and restores the in-preedit cursor reported by the engine. */
@@ -50,7 +56,7 @@ public final class InputConnectionOps {
                 // Fall back to counting the text before the cursor.
             }
         }
-        CharSequence before = connection.getTextBeforeCursor(Integer.MAX_VALUE, 0);
+        CharSequence before = connection.getTextBeforeCursor(WHOLE_TEXT, 0);
         return before == null ? -1 : before.length();
     }
 
@@ -65,9 +71,9 @@ public final class InputConnectionOps {
             CharSequence selected = connection.getSelectedText(0);
             if (selected != null && selected.length() > 0) connection.commitText("", 1);
             CharSequence before = range == DeleteRange.TO_END
-                    ? null : connection.getTextBeforeCursor(Integer.MAX_VALUE, 0);
+                    ? null : connection.getTextBeforeCursor(WHOLE_TEXT, 0);
             CharSequence after = range == DeleteRange.TO_START
-                    ? null : connection.getTextAfterCursor(Integer.MAX_VALUE, 0);
+                    ? null : connection.getTextAfterCursor(WHOLE_TEXT, 0);
             int beforeLength = before == null ? 0 : before.length();
             int afterLength = after == null ? 0 : after.length();
             if (beforeLength > 0 || afterLength > 0) {

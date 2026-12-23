@@ -66,6 +66,7 @@ public final class FakeEditor {
                 return true;
             case "deleteSurroundingText":
                 int from = Math.max(0, selectionStart - (int) arguments[0]);
+                text.delete(selectionEnd, Math.min(text.length(), selectionEnd + (int) arguments[1]));
                 text.delete(from, selectionStart);
                 selectionEnd -= selectionStart - from;
                 selectionStart = from;
