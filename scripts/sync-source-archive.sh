@@ -13,10 +13,10 @@ archive=${1:-keyapp-source.zip}
 tmp=$(mktemp "${archive}.tmp.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 
-# Archive the index, so only tracked source is included.
+# Archive the index, so only tracked source is included. The archive itself is
+# not tracked: every version stayed in the history with 36 MB.
 tree=$(git write-tree)
 git archive --format=zip --mtime=1980-01-01T00:00:00Z "$tree" -- . \
-  ':(exclude)keyapp-source.zip' \
   ':(glob,exclude)**/.gradle/**' \
   ':(glob,exclude)**/build/**' \
   ':(glob,exclude)**/.cxx/**' \

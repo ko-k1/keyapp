@@ -81,6 +81,6 @@ Android Settings -> System -> Keyboard -> On-screen keyboard -> Manage keyboards
 
 ## Source archive
 
-`scripts/sync-source-archive.sh` regenerates `keyapp-source.zip` from the
-Git index. `scripts/verify-source-archive.sh` rejects stale archives and
-generated build output.
+`scripts/sync-source-archive.sh` writes the tracked source to
+`keyapp-source.zip`, for sharing it without git. Git ignores that file. GitHub
+offers the same files under Code -> Download ZIP.

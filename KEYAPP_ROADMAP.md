@@ -127,11 +127,11 @@ No P0 issue is confirmed by this static review.
 ### KAI-09 — Make build and release verification reproducible
 
 - **Priority:** P2
-- **Status:** In progress (2026-10-12: `.github/workflows/keyapp-ci.yml` runs unit tests + debug build + archive verification; local baseline recorded; Mozc prebuilt refresh still manual)
-- **Area:** Gradle scripts, Mozc prebuilts, source archive scripts
-- **Observation:** The repository documents `testDebugUnitTest assembleDebug`, pins Mozc, and provides scripts to sync/verify the source archive and refresh Mozc prebuilts.
-- **Plan:** Ensure a clean environment can build the app and run tests; verify source archive freshness; verify bundled native/data versions; record artifact hashes and target ABI coverage in release notes. Add CI if a suitable runner can build the Android and Mozc assets reproducibly.
-- **Acceptance criteria:** A clean build has a documented command and result; tests and archive verification run in CI or a release checklist; the APK's Mozc revision/data version and supported ABIs are known and checked.
+- **Status:** In progress (2026-10-12: `.github/workflows/keyapp-ci.yml` runs unit tests + debug build; local baseline recorded; the source archive is no longer tracked, see KAI-21; Mozc prebuilt refresh still manual)
+- **Area:** Gradle scripts, Mozc prebuilts
+- **Observation:** The repository documents `testDebugUnitTest assembleDebug`, pins Mozc, and provides a script to refresh Mozc prebuilts.
+- **Plan:** Ensure a clean environment can build the app and run tests; verify bundled native/data versions; record artifact hashes and target ABI coverage in release notes. Add CI if a suitable runner can build the Android and Mozc assets reproducibly.
+- **Acceptance criteria:** A clean build has a documented command and result; tests run in CI or a release checklist; the APK's Mozc revision/data version and supported ABIs are known and checked.
 
 ### KAI-10 — Improve fallback-mode observability without leaking typed text
 
@@ -280,13 +280,18 @@ No P0 issue is confirmed by this static review.
 - **Check:** the service before and after got the same 183,000 random steps (keys, taps, reports, rotations, field changes, late engine answers) on the phone's framework, and every call to the editor was the same. The engine was the kana-only fallback; `EditorSessionTest` covers suggestions.
 - **Next to it:** `JapaneseImeController` and `KeyboardView` are still large; splitting them can wait until there is work to do in them.
 
+### KAI-21 — 2026-12-23 the source archive is out of git
+
+- **Status:** Done. `keyapp-source.zip` held a second copy of the tracked source, and every commit that changed source stored a new one of up to 36 MB: 24 versions, 588 of 659 MB of history. Git ignores it now, and CI no longer checks it. `scripts/sync-source-archive.sh` still writes it when a copy without git is wanted.
+- **Left as it is:** the old versions stay in the history, so a clone does not get smaller. Removing them means rewriting history and a force-push.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline
 
 - [x] Run `./gradlew testDebugUnitTest` in a working Android SDK environment (86 tests green).
 - [x] Run `./gradlew assembleDebug` and record supported ABIs (debug: arm64-v8a + x86_64; release: arm64-v8a; Mozc `libmozc.so` + `mozc.data` bundled).
-- [x] Run `scripts/verify-source-archive.sh` (passes on the committed index).
+- [x] Run `scripts/verify-source-archive.sh` (passed on the committed index; removed with KAI-21).
 - [ ] Record current unit/instrumentation test results and device used.
 - [ ] Confirm whether each Investigate item reproduces before changing implementation.
 

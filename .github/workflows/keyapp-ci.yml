@@ -24,5 +24,3 @@ jobs:
         run: ./gradlew testDebugUnitTest --console=plain
       - name: Debug build
         run: ./gradlew assembleDebug --console=plain
-      - name: Verify source archive
-        run: ./scripts/verify-source-archive.sh
