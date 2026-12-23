@@ -66,6 +66,8 @@ public final class KeyAppImeService extends InputMethodService
      * the cursor moves our own edits cause.
      */
     private boolean composingActive;
+    /** The editor has shown us the region of the current composition. */
+    private boolean regionReported;
 
     private boolean blurAvailable;
     private Consumer<Boolean> blurListener;
@@ -121,6 +123,7 @@ public final class KeyAppImeService extends InputMethodService
         clipboard.setPrivate(isPrivate());
         activeToken = controller.begin(isPrivate());
         composingActive = false;
+        regionReported = false;
         if (attribute == null) cache.reset(-1, -1);
         else cache.reset(attribute.initialSelStart, attribute.initialSelEnd);
     }
@@ -167,24 +170,32 @@ public final class KeyAppImeService extends InputMethodService
 
     @Override public void onDestroy() {
         unwatchBlur();
+        // Still ends the current input, so onFinishInput() needs both writers.
+        super.onDestroy();
         clipboard.stop();
         typer.close();
         controller.close();
-        super.onDestroy();
     }
 
     /**
      * When the user taps outside the composing text the editor commits it
-     * where it is; the engine must forget it, or the next kana would be
-     * composed together with stale text at the new cursor.
+     * where it is, and an app that clears its field ("send") takes it away;
+     * the engine must forget it, or the next kana would be composed together
+     * with stale text at the new cursor.
      */
     @Override public void onUpdateSelection(int oldSelStart, int oldSelEnd, int newSelStart,
             int newSelEnd, int candidatesStart, int candidatesEnd) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd,
                 candidatesStart, candidatesEnd);
         boolean moved = cache.onSelectionChanged(newSelStart, newSelEnd);
-        if (composingActive && candidatesStart >= 0
-                && (newSelStart < candidatesStart || newSelEnd > candidatesEnd)) {
+        boolean hasRegion = candidatesStart >= 0;
+        // Without a region the report may be older than the composition, or the
+        // editor never reports one; only one that was there can have gone.
+        boolean left = hasRegion
+                ? newSelStart < candidatesStart || newSelEnd > candidatesEnd
+                : moved && regionReported;
+        if (hasRegion) regionReported = true;
+        if (composingActive && left) {
             InputConnection connection = getCurrentInputConnection();
             if (connection != null) connection.finishComposingText();
             endComposing();
@@ -303,6 +314,7 @@ public final class KeyAppImeService extends InputMethodService
     @Override public void onComposing(long token, String text, int cursor) {
         InputConnection connection = connection(token);
         if (connection == null || text.isEmpty() && !composingActive) return;
+        if (!composingActive) regionReported = false;
         composingActive = !text.isEmpty();
         keyboard.setComposing(composingActive);
         InputConnectionOps.setComposingText(connection, text, cursor);

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -502,25 +503,32 @@ public final class JapaneseImeController implements TextEngine {
      *
      * @param edits whether the step may change text; until it is delivered
      *              {@link #isIdle} is false and typed letters have to queue too.
-     *              Loading the engine changes none, so English need not wait for it
+     *              Loading the engine changes none, so English need not wait for it.
+     *              After {@link #close} there is no thread left and nothing happens
      */
     private void queue(boolean edits, boolean always, Runnable step) {
         long token = currentToken.get();
         if (edits) undelivered.incrementAndGet();
-        serial.execute(() -> {
-            EditBatch result = new EditBatch();
-            if (always || isCurrent(token)) {
-                batch = result;
-                stepToken = token;
-                stateChanged = false;
-                step.run();
-                publishedReading = composition.reading();
-                if (stateChanged) result.setState(state());
-            }
-            callbacks.execute(() -> {
-                if (edits) undelivered.decrementAndGet();
-                result.deliver(listener, token, () -> isCurrent(token));
-            });
+        try {
+            serial.execute(() -> run(token, edits, always, step));
+        } catch (RejectedExecutionException closed) {
+            if (edits) undelivered.decrementAndGet();
+        }
+    }
+
+    private void run(long token, boolean edits, boolean always, Runnable step) {
+        EditBatch result = new EditBatch();
+        if (always || isCurrent(token)) {
+            batch = result;
+            stepToken = token;
+            stateChanged = false;
+            step.run();
+            publishedReading = composition.reading();
+            if (stateChanged) result.setState(state());
+        }
+        callbacks.execute(() -> {
+            if (edits) undelivered.decrementAndGet();
+            result.deliver(listener, token, () -> isCurrent(token));
         });
     }
 
