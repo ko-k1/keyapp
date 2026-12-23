@@ -18,7 +18,7 @@
     <string name="clear">消去</string>
     <string name="close">閉じる</string>
     <string name="clear_learning_title">端末内の学習を消去しますか?</string>
-    <string name="clear_learning_message">この端末にのみ保存されたMozcの履歴と予測を削除します。</string>
+    <string name="clear_learning_message">日本語の変換履歴と、入力から学習した英単語を削除します。どちらもこの端末にのみ保存されています。</string>
     <string name="learning_cleared">学習を消去しました</string>
     <string name="mozc_unavailable">Mozcは利用できません</string>
     <string name="notices_unavailable">表示を利用できません</string>
@@ -31,6 +31,8 @@
     <string name="section_appearance">外観と操作感</string>
     <string name="section_dictionary">辞書</string>
     <string name="section_maintenance">メンテナンス</string>
+    <string name="english_suggestions">英単語の候補を表示</string>
+    <string name="auto_correct">スペースで入力ミスを自動修正</string>
     <string name="auto_caps">. ? ! の後で自動大文字化</string>
     <string name="double_space_period">スペース2回でピリオド入力</string>
     <string name="open_user_dictionary">単語辞書</string>
@@ -61,6 +63,12 @@
     <string name="keyboard_content_description">KeyAppキーボード。上に候補、下にキー。</string>
     <string name="kana_only_notice">かなのみ · Mozc利用不可</string>
     <string name="word_exists">登録済みです</string>
+    <string name="theme">テーマ</string>
+    <string name="theme_system">システムに合わせる</string>
+    <string name="theme_light">ライト</string>
+    <string name="theme_dark">ダーク</string>
+    <string name="glass_transparency">ガラスの透明度: %1$d%%</string>
+    <string name="glass_unavailable">この端末では現在ウィンドウ背後のぼかしが無効のため、キーボードは不透明で表示されます。省電力モードや端末の設定でぼかしが無効になることがあります。</string>
     <string name="section_layout">レイアウト</string>
     <string name="split_keyboard">分割キーボード</string>
     <string name="split_off">オフ</string>

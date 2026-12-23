@@ -1,0 +1,260 @@
+package dev.kxki.keyapp.english;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import android.view.inputmethod.InputConnection;
+
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import dev.kxki.keyapp.ime.EditorTextCache;
+import dev.kxki.keyapp.ime.FakeEditor;
+import dev.kxki.keyapp.ime.ImeCandidate;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Collections;
+import java.util.List;
+
+/** Typing through the real suggester and the shipped model into a fake editor. */
+public final class EnglishTyperTest {
+    @Rule public final TemporaryFolder folder = new TemporaryFolder();
+
+    private final EditorTextCache cache = new EditorTextCache();
+    private final EnglishTyper.Options options = new EnglishTyper.Options();
+    private FakeEditor editor;
+    private EnglishTyper typer;
+    private File learned;
+    private List<ImeCandidate> bar = Collections.emptyList();
+    private boolean latin = true;
+    private long now = 10_000;
+
+    private void open(String before) throws IOException {
+        if (learned == null) learned = new File(folder.getRoot(), "learned.tsv");
+        editor = new FakeEditor(before);
+        cache.reset(editor.selectionStart, editor.selectionEnd);
+        EnglishTyper[] self = new EnglishTyper[1];
+        EnglishSuggester suggester = new EnglishSuggester(() -> {
+            try (InputStream in = new FileInputStream("src/main/assets/english/en_US.model")) {
+                return EnglishModel.read(in);
+            }
+        }, learned, (context, result) -> self[0].onSuggestions(context, result),
+                Runnable::run, Runnable::run);
+        typer = self[0] = new EnglishTyper(new EnglishTyper.Host() {
+            @Override public InputConnection connection() { return editor.connection(); }
+            @Override public boolean isLatinPanel() { return latin; }
+            @Override public boolean isShifted() { return false; }
+            @Override public void showSuggestions(List<ImeCandidate> next) { bar = next; }
+            @Override public void onTextChanged() {}
+        }, cache, suggester);
+        options.suggestions = true;
+        typer.start(options);
+        typer.onEditorMoved();
+    }
+
+    private void type(String text) {
+        for (char c : text.toCharArray()) {
+            now += 1000;
+            if (c == ' ') typer.space(now); else typer.type(String.valueOf(c));
+            cache.onSelectionChanged(editor.selectionStart, editor.selectionEnd);
+        }
+        assertEquals(0, editor.batchDepth);
+    }
+
+    private void pick(String word) {
+        for (ImeCandidate candidate : bar) {
+            if (!candidate.value.equals(word)) continue;
+            typer.pick(candidate.id);
+            cache.onSelectionChanged(editor.selectionStart, editor.selectionEnd);
+            return;
+        }
+        throw new AssertionError(word + " is not offered: " + shown());
+    }
+
+    private String shown() {
+        StringBuilder out = new StringBuilder();
+        for (ImeCandidate candidate : bar) out.append(candidate.value).append(' ');
+        return out.toString();
+    }
+
+    @Test public void pickingCompletesTheWordAndPredictsTheNext() throws IOException {
+        open("");
+        type("see you tomor");
+        pick("tomorrow");
+        assertEquals("see you tomorrow |", editor.toString());
+        assertEquals(3, bar.size());
+    }
+
+    @Test public void typingNeverWaitsForTheApp() throws IOException {
+        open("");
+        type("h");
+        int reads = editor.reads;
+        type("ello there my friend");
+        assertEquals(reads, editor.reads);
+    }
+
+    @Test public void theSpaceAfterAPickedWordMakesRoomForPunctuation() throws IOException {
+        open("");
+        type("tomor");
+        pick("tomorrow");
+        type(".");
+        assertEquals("tomorrow.|", editor.toString());
+    }
+
+    @Test public void spaceAfterAPickedWordIsNotDoubled() throws IOException {
+        open("");
+        type("tomor");
+        pick("tomorrow");
+        type(" ");
+        assertEquals("tomorrow |", editor.toString());
+        type("x");
+        assertEquals("tomorrow x|", editor.toString());
+    }
+
+    @Test public void pickingInFrontOfASpaceAddsNone() throws IOException {
+        open("");
+        editor.text.append(" next");
+        type("tomor");
+        pick("tomorrow");
+        assertEquals("tomorrow| next", editor.toString());
+    }
+
+    @Test public void doubleSpaceMakesAPeriodOnlyWhenEnabled() throws IOException {
+        open("done");
+        typer.space(100);
+        typer.space(250);
+        assertEquals("done  |", editor.toString());
+        options.doubleSpacePeriod = true;
+        open("done");
+        typer.space(100);
+        typer.space(250);
+        assertEquals("done. |", editor.toString());
+    }
+
+    @Test public void typosStayUnlessCorrectionIsOn() throws IOException {
+        open("");
+        type("teh cat");
+        assertEquals("teh cat|", editor.toString());
+    }
+
+    @Test public void backspaceUndoesACorrectionForGood() throws IOException {
+        options.autoCorrect = true;
+        open("");
+        type("teh");
+        assertTrue(shown(), bar.get(1).focused && bar.get(1).value.equals("the"));
+        assertEquals("“teh”", bar.get(0).value);
+        type(" ");
+        assertEquals("the |", editor.toString());
+        typer.backspace();
+        assertEquals("teh |", editor.toString());
+        type("teh ");
+        assertEquals("teh teh |", editor.toString());
+    }
+
+    @Test public void theTypedTextCanBeKeptWithOneTap() throws IOException {
+        options.autoCorrect = true;
+        open("");
+        type("teh");
+        pick("“teh”");
+        assertEquals("teh |", editor.toString());
+    }
+
+    @Test public void addressesAndCodesAreNeverCorrected() throws IOException {
+        options.autoCorrect = true;
+        open("");
+        for (String text : new String[] {"teh@mail.com ", "teh/teh ", "teh_teh ", "teh1 "}) {
+            type(text);
+        }
+        assertEquals("teh@mail.com teh/teh teh_teh teh1 |", editor.toString());
+    }
+
+    @Test public void privateTypingIsNeitherLearnedNorRecalled() throws IOException {
+        options.isPrivate = true;
+        open("");
+        type("kohari kohari kohari ");
+        typer.beforeEnter();
+        typer.save();
+        assertFalse(learned.exists());
+
+        options.isPrivate = false;
+        open("");
+        type("kohari kohari ");
+        typer.save();
+        assertTrue(learned.exists());
+        type("koha");
+        assertTrue(shown(), shown().contains("kohari"));
+
+        options.isPrivate = true;
+        open("");
+        type("koha");
+        assertFalse(shown(), shown().contains("kohari"));
+    }
+
+    @Test public void clearingForgetsWordsInMemoryAndOnDisk() throws IOException {
+        open("");
+        type("kohari kohari ");
+        typer.save();
+        EnglishSuggester.clearLearned(learned);
+        type("koha");
+        assertFalse(shown(), shown().contains("kohari"));
+        typer.save();
+        assertEquals(0, learned.length());
+    }
+
+    @Test public void learnedWordsSurviveARestart() throws IOException {
+        open("");
+        type("kohari kohari ");
+        typer.save();
+        open("");
+        type("koha");
+        assertTrue(shown(), shown().contains("kohari"));
+    }
+
+    @Test public void nothingIsOfferedInsideAWordOrOnJapanesePanels() throws IOException {
+        open("hello");
+        editor.moveTo(2);
+        cache.onSelectionChanged(2, 2);
+        typer.onEditorMoved();
+        assertTrue(bar.isEmpty());
+        latin = false;
+        open("hel");
+        assertTrue(bar.isEmpty());
+    }
+
+    @Test public void aBarThatIsOutOfDateNeverReplacesText() throws IOException {
+        open("");
+        type("tomor");
+        // The app rewrote its text without telling the keyboard yet.
+        editor.text.setLength(0);
+        editor.text.append("cleared");
+        editor.moveTo(7);
+        pick("tomorrow");
+        assertEquals("cleared|", editor.toString());
+    }
+
+    @Test public void aMissingModelOnlyMeansNoSuggestions() throws IOException {
+        open("");
+        FakeEditor plain = editor;
+        EnglishTyper[] self = new EnglishTyper[1];
+        EnglishSuggester broken = new EnglishSuggester(() -> { throw new IOException("gone"); },
+                learned, (context, result) -> self[0].onSuggestions(context, result),
+                Runnable::run, Runnable::run);
+        self[0] = new EnglishTyper(new EnglishTyper.Host() {
+            @Override public InputConnection connection() { return plain.connection(); }
+            @Override public boolean isLatinPanel() { return true; }
+            @Override public boolean isShifted() { return false; }
+            @Override public void showSuggestions(List<ImeCandidate> next) { bar = next; }
+            @Override public void onTextChanged() {}
+        }, cache, broken);
+        self[0].start(options);
+        self[0].type("h");
+        self[0].type("i");
+        assertEquals("hi|", plain.toString());
+        assertTrue(bar.isEmpty());
+    }
+}

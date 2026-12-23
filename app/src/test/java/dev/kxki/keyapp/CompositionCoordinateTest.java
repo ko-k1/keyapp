@@ -1,7 +1,6 @@
 package dev.kxki.keyapp;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCandidateWindow;
@@ -10,9 +9,12 @@ import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
 import dev.kxki.keyapp.ime.ImeListener;
 import dev.kxki.keyapp.ime.ImeState;
 import dev.kxki.keyapp.ime.ImeTransport;
+import dev.kxki.keyapp.ime.PreeditMap;
 import dev.kxki.keyapp.keyboard.DeleteRange;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -36,12 +38,29 @@ public final class CompositionCoordinateTest {
     }
 
     @Test public void coordinateMappingCoversBoundariesAndInterior() {
-        List<JapaneseImeController.Segment> map = new ArrayList<>();
-        // VisibleToReading / readingToVisible are package-visible via controller statics.
-        // Build equivalent mapping through controller behavior instead: use reflection-free
-        // static helpers by exercising project() below; here assert expected math directly.
-        // Segment: value "漢字" (2) key "かんじ" (3); value "です" (2) key "です" (2).
-        // Boundaries: visible 0->reading 0, 2->3, 4->5. Interior visible 1 -> reading 2 (rounded).
+        PreeditMap map = new PreeditMap(Arrays.asList(
+                new PreeditMap.Segment("漢字", "かんじ"), new PreeditMap.Segment("です", "です")));
+        assertEquals("漢字です", map.visible());
+        assertEquals("かんじです", map.reading());
+        int[][] boundaries = {{0, 0}, {2, 3}, {3, 4}, {4, 5}};
+        for (int[] pair : boundaries) {
+            assertEquals(pair[1], map.toReading(pair[0]));
+            assertEquals(pair[0], map.toVisible(pair[1]));
+        }
+        // Inside a converted segment positions scale with its length.
+        assertEquals(2, map.toReading(1));
+        assertEquals(1, map.toVisible(1));
+        // Out of range is clamped to the text.
+        assertEquals(5, map.toReading(99));
+        assertEquals(0, map.toVisible(-1));
+    }
+
+    @Test public void kanaWithoutSegmentsMapsToItself() {
+        assertEquals(3, PreeditMap.IDENTITY.toReading(3));
+        assertEquals(3, PreeditMap.IDENTITY.toVisible(3));
+    }
+
+    @Test public void convertedPreeditKeepsReadingAndVisibleTextApart() {
         ConvertedTransport transport = new ConvertedTransport();
         RecordingListener listener = new RecordingListener();
         JapaneseImeController controller =
@@ -78,20 +97,14 @@ public final class CompositionCoordinateTest {
         controller.begin(false);
         controller.setJapanese(true);
         controller.kana("か");
-        // Move visible cursor to 1 (inside "漢字"), reading maps to ~2.
-        controller.moveCursor(-3, 0);
-        assertEquals(1, listener.composingCursor);
-        // "は" at reading position 2 transforms to "ば" only if the mapped
-        // reading cursor is used. With the old bug (visible cursor 1 used to
-        // index reading "かんじです"), the transform would hit "か" instead.
-        // Our transport echoes UPDATE_COMPOSITION content so we can assert it.
+        // Visible 2 (after 漢字) is reading 3, so the dakuten key must reach じ.
+        // Indexing the reading with the visible cursor would hit ん instead.
+        controller.moveCursor(-2, 0);
+        assertEquals(2, listener.composingCursor);
         controller.modifyKana();
-        // UPDATE_COMPOSITION must carry a reading derived from reading coords.
-        // "かんじです" with transform before reading-cursor 2: "か"->"が"? No:
-        // transformBeforeCursor("かんじです", 2) transforms "ん"? "ん" has no cycle,
-        // so unchanged -> no command. Instead move to boundary 2->reading 3 and
-        // transform "じ"? Still no cycle. Use a kana-specific scenario below.
-        assertTrue(transport.updateCompositions.size() >= 0);
+        assertEquals(Collections.singletonList("かんしです"), transport.updateCompositions);
+        // The replaced composition is plain kana: the cursor stays behind し.
+        assertEquals(3, transport.lastMoveCursor());
     }
 
     @Test public void kanaInsertionInMiddleUsesReadingCursor() {

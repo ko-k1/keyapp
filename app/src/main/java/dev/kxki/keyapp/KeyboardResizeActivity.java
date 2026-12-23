@@ -11,6 +11,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import dev.kxki.keyapp.keyboard.GlassPalette;
+import dev.kxki.keyapp.keyboard.GlassSheet;
 import dev.kxki.keyapp.keyboard.KeyboardGeometry;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 
@@ -23,6 +25,7 @@ public final class KeyboardResizeActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xff202028);
+        root.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
 
         TextView instructions = new TextView(this);
         instructions.setText(R.string.resize_keyboard_instructions);
@@ -39,6 +42,9 @@ public final class KeyboardResizeActivity extends Activity {
         keyboard.setResizeMode(true);
         SharedPreferences preferences = KeyboardPrefsRepository.prefs(this);
         keyboard.setSettings(KeyboardPrefsRepository.loadSettings(preferences));
+        GlassPalette palette = KeyboardPrefsRepository.palette(this, preferences, false);
+        keyboard.setPalette(palette);
+        keyboard.setBackground(new GlassSheet(palette, getResources().getDisplayMetrics().density));
         keyboard.setKeyboardFrame(KeyboardPrefsRepository.loadWidth(this),
                 KeyboardPrefsRepository.loadHeight(this, 300),
                 KeyboardPrefsRepository.loadLeft(this),

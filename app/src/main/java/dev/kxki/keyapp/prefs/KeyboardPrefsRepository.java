@@ -3,9 +3,13 @@ package dev.kxki.keyapp.prefs;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.os.Build;
+import android.view.WindowManager;
 
+import dev.kxki.keyapp.keyboard.GlassPalette;
 import dev.kxki.keyapp.keyboard.KeyboardSettings;
 import dev.kxki.keyapp.keyboard.SplitMode;
+import dev.kxki.keyapp.keyboard.ThemeMode;
 
 /**
  * SharedPreferences access for keyboard style, preview, privacy and frame.
@@ -145,6 +149,55 @@ public final class KeyboardPrefsRepository {
             setSplitGapPercent(preferences, value);
         }
     };
+
+    public static ThemeMode theme(SharedPreferences preferences) {
+        return ThemeMode.fromPref(preferences.getString(PrefsKeys.THEME, null));
+    }
+
+    public static void setTheme(SharedPreferences preferences, ThemeMode theme) {
+        preferences.edit().putString(PrefsKeys.THEME, theme.prefValue).apply();
+    }
+
+    public static final IntSetting GLASS_TRANSPARENCY_SETTING = new IntSetting() {
+        @Override public int get(SharedPreferences preferences, int defValue) {
+            return preferences.getInt(PrefsKeys.GLASS_TRANSPARENCY, defValue);
+        }
+        @Override public void set(SharedPreferences preferences, int value) {
+            preferences.edit().putInt(PrefsKeys.GLASS_TRANSPARENCY, value).apply();
+        }
+    };
+
+    /** The palette for the user's theme and transparency under the current system state. */
+    public static GlassPalette palette(
+            Context context, SharedPreferences preferences, boolean blurred) {
+        boolean systemNight = (context.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return GlassPalette.of(theme(preferences).isNight(systemNight),
+                GLASS_TRANSPARENCY_SETTING.get(preferences, GlassPalette.DEFAULT_TRANSPARENCY),
+                blurred);
+    }
+
+    /** Whether the system blurs behind windows now; it can change at any time. */
+    public static boolean isBlurEnabled(Context context) {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && context.getSystemService(WindowManager.class).isCrossWindowBlurEnabled();
+    }
+
+    public static boolean englishSuggestionsEnabled(SharedPreferences preferences) {
+        return preferences.getBoolean(PrefsKeys.ENGLISH_SUGGESTIONS, true);
+    }
+
+    public static void setEnglishSuggestionsEnabled(SharedPreferences preferences, boolean enabled) {
+        preferences.edit().putBoolean(PrefsKeys.ENGLISH_SUGGESTIONS, enabled).apply();
+    }
+
+    public static boolean autoCorrectEnabled(SharedPreferences preferences) {
+        return preferences.getBoolean(PrefsKeys.AUTO_CORRECT, false);
+    }
+
+    public static void setAutoCorrectEnabled(SharedPreferences preferences, boolean enabled) {
+        preferences.edit().putBoolean(PrefsKeys.AUTO_CORRECT, enabled).apply();
+    }
 
     public static boolean lastJapanese(SharedPreferences preferences) {
         return preferences.getBoolean(PrefsKeys.LAST_JAPANESE, false);

@@ -1,144 +1,172 @@
 package dev.kxki.keyapp.keyboard;
 
-import android.graphics.Canvas;
-import android.graphics.Paint;
+import android.animation.ValueAnimator;
+import android.content.Context;
 import android.graphics.RectF;
+import android.text.TextPaint;
+import android.view.animation.AnimationUtils;
+import android.widget.OverScroller;
 
 import dev.kxki.keyapp.ime.ImeCandidate;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
 /**
- * The bar above the keys plus the expanded candidate list.
+ * State, geometry and scrolling of the bar above the keys and of the candidate
+ * list that is pulled down from it. {@link CandidateBarPainter} draws it.
  *
- * <p>The bar is always present: the privacy badge on the left works on every
- * panel (so password fields visibly show private mode), the middle shows the
- * candidate strip or the kana-only notice, and the right holds add-word and
- * expand. The expanded list overlays the key area instead of growing the IME
- * window, so the app below never re-lays out and nothing is clipped in
- * landscape.
+ * <p>Japanese panels show a scrolling strip. When not everything fits, a swipe
+ * down or the arrow opens a {@link CandidateList} over the keys that continues
+ * where the strip ends; the IME window keeps its size, so the app below never
+ * re-lays out.
+ * Latin panels show up to three equal slots. The privacy lock on the left is
+ * always there, so password fields visibly show private mode.
+ *
+ * <p>Texts are measured when candidates or the frame change, never per frame.
  */
 public final class CandidateBar {
-    public enum Target { NONE, PRIVACY, ADD_WORD, EXPAND, CHIP, ROW }
+    public enum Target { NONE, PRIVACY, ADD_WORD, EXPAND, CANDIDATE }
 
-    /** Result of a hit test; {@code candidate} is set for CHIP and ROW. */
+    /** Result of a hit test; {@code candidate} is set for CANDIDATE. */
     public static final class Hit {
         public final Target target;
         public final ImeCandidate candidate;
         public final RectF rect;
-        public final float radiusPx;
 
-        Hit(Target target, ImeCandidate candidate, RectF rect, float radiusPx) {
+        Hit(Target target, ImeCandidate candidate, RectF rect) {
             this.target = target;
             this.candidate = candidate;
             this.rect = rect;
-            this.radiusPx = radiusPx;
         }
     }
 
-    private static final Hit MISS = new Hit(Target.NONE, null, null, 0f);
-    private static final float CHIP_MIN_DP = 58f;
+    private static final Hit MISS = new Hit(Target.NONE, null, null);
+    static final float PILL_INSET_DP = 5f;
+    static final float PILL_RADIUS_DP = 10f;
+    private static final float CHIP_MIN_DP = 44f;
     private static final float CHIP_PADDING_DP = 24f;
-    private static final float CHIP_GAP_DP = 4f;
-    private static final float CHIP_INSET_DP = 4f;
-    private static final float CHIP_RADIUS_DP = 8f;
-    private static final float ROW_RADIUS_DP = 7f;
-    private static final float ROW_SIDE_DP = 8f;
-    private static final float ADD_WORD_WIDTH_DP = 28f;
-    private static final float CHIP_TEXT_DP = 14f;
+    private static final float CELL_PADDING_DP = 20f;
+    private static final float LIST_SIDE_DP = 6f;
+    /** How far the words follow a finger that pulls although nothing is hidden. */
+    private static final float GIVE_DP = 6f;
+    /** Words at the end of the strip that open with the list are gone this early. */
+    private static final float TAIL_FADE = 0.35f;
 
     private final float density;
+    private final OverScroller stripScroller;
+    private final OverScroller listScroller;
+    private final TextPaint measure = new TextPaint();
+
     private List<ImeCandidate> candidates = Collections.emptyList();
     private boolean available = true;
     private boolean privateMode;
     private boolean japanese;
-    private boolean expanded;
+
+    private final ListExpansion expansion = new ListExpansion();
+    private CandidateList list = CandidateList.EMPTY;
+    /** Folds away with its old words while the bar already shows new ones. */
+    private CandidateList leaving;
+
+    private boolean dirty = true;
     private boolean revealFocused;
     private float stripScroll;
-    private int listScroll;
 
-    // Geometry from the last layout() call.
-    private float left;
-    private float right;
+    // Geometry of the last layout().
+    float left;
+    float right;
     private float listBottom;
-    private float stripLeft;
-    private float stripRight;
+    float stripLeft;
+    float stripRight;
     private float stripMaxScroll;
-    private float[] chipWidths = new float[0];
-    private final List<Hit> chipHits = new ArrayList<>();
-    private final List<Hit> rowHits = new ArrayList<>();
-    private final RectF addWordRect = new RectF();
+    /** Candidates that fit the unscrolled strip; the open list shows the others. */
+    private int inStrip;
+    float[] textWidths = new float[0];
+    /** Left edge of every candidate in the bar, without scrolling, plus the end. */
+    private float[] edges = new float[1];
+    private final RectF scratch = new RectF();
 
-    public CandidateBar(float density) {
-        this.density = density;
+    public CandidateBar(Context context) {
+        density = context.getResources().getDisplayMetrics().density;
+        stripScroller = new OverScroller(context);
+        listScroller = new OverScroller(context);
+        measure.setTextSize(dp(KeyboardTheme.CANDIDATE_TEXT_DP));
     }
 
-    /** Height of the bar in px. */
-    public float barHeight() {
-        return dp(KeyboardTheme.CANDIDATE_BAR_DP);
-    }
+    // ------------------------------------------------------------------- state
 
-    /**
-     * Replaces the candidate list. Returns true when the expanded list closed
-     * (the caller must redraw the keys it was covering).
-     */
-    public boolean setState(List<ImeCandidate> next, boolean engineAvailable, boolean isPrivate) {
-        List<ImeCandidate> copy = next == null
-                ? Collections.emptyList() : Collections.unmodifiableList(new ArrayList<>(next));
-        boolean contentChanged = !CandidateStrip.sameContent(candidates, copy);
+    public float barHeight() { return dp(KeyboardTheme.CANDIDATE_BAR_DP); }
+
+    /** Replaces the candidates; an open list folds away, since the user picked or typed on. */
+    public void setCandidates(List<ImeCandidate> next) {
+        List<ImeCandidate> value = next == null ? Collections.emptyList() : next;
+        boolean contentChanged = !CandidateStrip.sameContent(candidates, value);
         boolean focusChanged =
-                CandidateStrip.focusedId(candidates) != CandidateStrip.focusedId(copy);
-        candidates = copy;
+                CandidateStrip.focusedId(candidates) != CandidateStrip.focusedId(value);
+        candidates = value;
+        revealFocused |= contentChanged || focusChanged;
+        if (!contentChanged) {
+            if (!list.isEmpty()) list.setItems(value);
+            return;
+        }
+        dirty = true;
+        stopFling();
+        stripScroll = 0f;
+        // A finger that is pulling right now goes on with the new words.
+        if (!expansion.isPulled() && expansion.fraction() > 0f) {
+            if (leaving == null) leaving = list;
+            collapse();
+        }
+        list = CandidateList.EMPTY;
+    }
+
+    public void setEngineState(boolean engineAvailable, boolean isPrivate) {
+        if (available == engineAvailable && privateMode == isPrivate) return;
         available = engineAvailable;
         privateMode = isPrivate;
-        if (contentChanged) {
-            stripScroll = 0f;
-            listScroll = 0;
-        }
-        revealFocused = revealFocused || contentChanged || focusChanged;
-        // A new list (or none) means the user picked something or kept typing:
-        // the overlay must not keep hiding the keys.
-        if (expanded && (contentChanged || candidates.isEmpty())) {
-            expanded = false;
-            return true;
-        }
-        return false;
+        dirty = true; // the add-word button comes and goes
     }
 
+    /** Switches between strip and slots; candidates of the other language are gone. */
     public void setJapanese(boolean enabled) {
+        if (japanese == enabled) return;
         japanese = enabled;
-        if (!enabled) expanded = false;
+        setCandidates(Collections.emptyList());
+        dirty = true;
     }
 
     public void reset() {
-        candidates = Collections.emptyList();
-        expanded = false;
-        stripScroll = 0f;
-        listScroll = 0;
-        revealFocused = false;
+        setCandidates(Collections.emptyList());
         available = true;
+        dirty = true;
+        close();
     }
 
-    public boolean isExpanded() {
-        return expanded;
+    /** At once, without a transition. */
+    private void close() {
+        expansion.snap(false);
+        leaving = null;
     }
 
-    public boolean isPrivate() {
-        return privateMode;
+    /** Open, or on its way there. */
+    public boolean isExpanded() { return expansion.isOpen(); }
+
+    /** The list takes the touches that would otherwise reach the keys. */
+    public boolean coversKeys() {
+        return isExpanded() || (expansion.isPulled() && showsExpand());
     }
 
-    public List<ImeCandidate> candidates() {
-        return candidates;
-    }
+    /** How much of the list is out: 0 shows only the keys, 1 (or a bit more) only the list. */
+    public float expansion() { return shownList().isEmpty() ? 0f : expansion.fraction(); }
+
+    public boolean isPrivate() { return privateMode; }
+
+    public boolean isJapanese() { return japanese; }
+
+    public List<ImeCandidate> candidates() { return candidates; }
 
     public void collapse() {
-        expanded = false;
-    }
-
-    public boolean showsStrip() {
-        return japanese && !candidates.isEmpty();
+        if (isExpanded()) moveTo(false);
     }
 
     /** Kana-only notice: Japanese entry without Mozc and nothing to choose. */
@@ -146,229 +174,281 @@ public final class CandidateBar {
         return japanese && !available && candidates.isEmpty();
     }
 
-    /** "+" register affordance; user words work even without Mozc. */
+    /** "+" registers a word; user words work even without Mozc. */
     public boolean showsAddWord() {
-        return showsStrip() && !privateMode;
+        return japanese && !candidates.isEmpty() && !privateMode;
     }
+
+    public boolean showsExpand() { return japanese && inStrip < candidates.size(); }
+
+    public void toggleExpanded() {
+        boolean open = !isExpanded() && showsExpand();
+        if (open) prepareList();
+        moveTo(open);
+    }
+
+    private void moveTo(boolean open) {
+        expansion.moveTo(open, 0f, now());
+        skipDisabledAnimation();
+    }
+
+    /** The user can turn animations off for the whole system. */
+    private void skipDisabledAnimation() {
+        if (ValueAnimator.areAnimatorsEnabled()) return;
+        expansion.snap(expansion.isOpen());
+        leaving = null;
+    }
+
+    /** The current words, from the top or from the focused one. */
+    private void prepareList() {
+        leaving = null;
+        if (expansion.fraction() > 0f) return;
+        listScroller.forceFinished(true);
+        list.scrollTo(0f);
+        int focused = CandidateStrip.focusedIndex(candidates);
+        if (focused >= list.first && focused < list.end()) list.reveal(focused);
+    }
+
+    private static long now() { return AnimationUtils.currentAnimationTimeMillis(); }
+
+    // ---------------------------------------------------------------- geometry
 
     /**
-     * Computes chip and row geometry for the frame [left, right] with the list
-     * area ending at {@code listBottom}. Cheap; call before drawing and before
-     * hit-testing so touches never use stale rects.
+     * Places everything for the frame [left, right] with the list area ending
+     * at {@code bottom}. Does nothing when no input changed, so callers run it
+     * before drawing and before hit-testing.
      */
-    public void layout(float frameLeft, float frameRight, float frameListBottom, Paint paint) {
-        left = frameLeft;
-        right = frameRight;
-        listBottom = frameListBottom;
-        chipHits.clear();
-        rowHits.clear();
-        float bar = barHeight();
-        stripLeft = left + dp(KeyboardTheme.PRIVACY_BADGE_DP);
-        stripRight = right - dp(showsAddWord() ? 74 : 36);
-        addWordRect.set(right - dp(70), dp(CHIP_INSET_DP),
-                right - dp(70) + dp(ADD_WORD_WIDTH_DP), bar - dp(CHIP_INSET_DP));
-        if (!showsStrip()) {
-            stripMaxScroll = 0f;
-            stripScroll = 0f;
-            expanded = false;
-            return;
+    public void layout(float frameLeft, float frameRight, float bottom) {
+        if (dirty || left != frameLeft || right != frameRight || listBottom != bottom) {
+            dirty = false;
+            left = frameLeft;
+            right = frameRight;
+            listBottom = bottom;
+            place();
+            revealFocused = true;
         }
-
-        float textSize = paint.getTextSize();
-        paint.setTextSize(dp(CHIP_TEXT_DP));
-        if (chipWidths.length < candidates.size()) chipWidths = new float[candidates.size()];
-        for (int i = 0; i < candidates.size(); i++) {
-            chipWidths[i] = Math.max(dp(CHIP_MIN_DP),
-                    paint.measureText(candidates.get(i).value) + dp(CHIP_PADDING_DP)) - dp(CHIP_GAP_DP);
-        }
-        paint.setTextSize(textSize);
-        float available = Math.max(0f, stripRight - stripLeft);
-        stripMaxScroll = CandidateStrip.maxScroll(
-                chipWidths, candidates.size(), dp(CHIP_GAP_DP), available);
-        stripScroll = CandidateStrip.settleScroll(candidates, chipWidths, dp(CHIP_GAP_DP),
-                available, stripScroll, revealFocused);
-
-        float x = stripLeft - stripScroll;
-        for (int i = 0; i < candidates.size(); i++) {
-            RectF rect = new RectF(x, dp(CHIP_INSET_DP), x + chipWidths[i], bar - dp(CHIP_INSET_DP));
-            if (rect.right > stripLeft && rect.left < stripRight) {
-                chipHits.add(new Hit(Target.CHIP, candidates.get(i), rect, dp(CHIP_RADIUS_DP)));
-            }
-            x += chipWidths[i] + dp(CHIP_GAP_DP);
-        }
-
-        if (!expanded) {
-            revealFocused = false;
-            return;
-        }
-        int rows = visibleRows();
-        int focused = CandidateStrip.focusedIndex(candidates);
-        if (revealFocused && focused >= 0) {
-            if (focused < listScroll) listScroll = focused;
-            else if (focused >= listScroll + rows) listScroll = focused - rows + 1;
-        }
-        listScroll = KeyboardGeometry.clamp(listScroll, 0, maxListScroll());
+        if (!revealFocused) return;
         revealFocused = false;
-        float rowHeight = dp(KeyboardTheme.CANDIDATE_ROW_DP);
-        for (int row = 0; row < rows; row++) {
-            int index = listScroll + row;
-            if (index >= candidates.size()) break;
-            RectF rect = new RectF(left + dp(ROW_SIDE_DP), bar + row * rowHeight + dp(2),
-                    right - dp(ROW_SIDE_DP), bar + (row + 1) * rowHeight - dp(2));
-            rowHits.add(new Hit(Target.ROW, candidates.get(index), rect, dp(ROW_RADIUS_DP)));
+        if (japanese) revealFocused();
+    }
+
+    private void place() {
+        int count = candidates.size();
+        float button = dp(KeyboardTheme.BAR_BUTTON_DP);
+        stripLeft = left + button;
+        stripRight = right - (showsAddWord() ? button : dp(LIST_SIDE_DP));
+        if (textWidths.length < count) textWidths = new float[count];
+        if (edges.length < count + 1) edges = new float[count + 1];
+        float available = Math.max(0f, stripRight - stripLeft);
+        float x = 0f;
+        for (int i = 0; i < count; i++) {
+            textWidths[i] = measure.measureText(candidates.get(i).value);
+            edges[i] = x;
+            x += japanese ? Math.max(dp(CHIP_MIN_DP), textWidths[i] + dp(CHIP_PADDING_DP))
+                    : available / count;
         }
+        edges[count] = x;
+        inStrip = count;
+        stripMaxScroll = 0f;
+        if (japanese && x > available) {
+            stripRight -= button; // room to expand
+            available = Math.max(0f, available - button);
+            stripMaxScroll = x - available;
+            while (inStrip > 0 && edges[inStrip] > available) inStrip--;
+        }
+        stripScroll = KeyboardGeometry.clamp(stripScroll, 0f, stripMaxScroll);
+        if (isExpanded() && !showsExpand()) close();
+        float listScroll = list.scroll();
+        scratch.set(left + dp(LIST_SIDE_DP), barHeight(), right - dp(LIST_SIDE_DP), listBottom);
+        list = new CandidateList(candidates, inStrip, textWidths, scratch,
+                dp(KeyboardTheme.CANDIDATE_ROW_DP), dp(KeyboardTheme.CANDIDATE_COLUMN_DP),
+                dp(CELL_PADDING_DP));
+        list.scrollTo(listScroll);
     }
 
-    private int visibleRows() {
-        float rowHeight = dp(KeyboardTheme.CANDIDATE_ROW_DP);
-        return Math.max(1, (int) ((listBottom - barHeight()) / rowHeight));
+    private void revealFocused() {
+        int focused = CandidateStrip.focusedIndex(candidates);
+        if (focused < 0) return;
+        if (!isExpanded()) {
+            stripScroll = CandidateStrip.reveal(stripScroll, stripRight - stripLeft,
+                    edges[focused], edges[focused + 1], stripMaxScroll);
+        }
+        if (focused >= inStrip) list.reveal(focused);
     }
 
-    private int maxListScroll() {
-        return Math.max(0, candidates.size() - visibleRows());
+    /** The list that is out now; may still be the one of the previous candidates. */
+    CandidateList shownList() { return leaving != null ? leaving : list; }
+
+    /** Candidates from here on move to the list while it opens. */
+    int inStrip() { return inStrip; }
+
+    /** How visible those still are in the strip. */
+    float tailPresence() { return Math.max(0f, 1f - expansion() / TAIL_FADE); }
+
+    /** How far down the list has come; its candidates are complete {@link #listFeather} above. */
+    public float listEdge() { return shownList().edge(expansion.fraction()); }
+
+    public float listFeather() { return shownList().rowHeight * 1.3f; }
+
+    /** Vertical shift of the words when there is nothing to pull out. */
+    public float give() {
+        if (!shownList().isEmpty()) return 0f;
+        return Math.min(1f, expansion.fraction() / ListExpansion.GIVE) * dp(GIVE_DP);
+    }
+
+    /** The strip returns to its start while the list opens, which continues it. */
+    private float stripOffset() {
+        return stripScroll * (1f - KeyboardGeometry.clamp(expansion(), 0f, 1f));
+    }
+
+    /** First candidate of the strip that is at least partly visible. */
+    int firstVisible() {
+        float offset = stripOffset();
+        int index = 0;
+        while (index < candidates.size() - 1 && edges[index + 1] <= offset) index++;
+        return index;
+    }
+
+    /** Place of a candidate in the bar; may lie partly outside the strip. */
+    void chipRect(int index, RectF out) {
+        float start = stripLeft - stripOffset();
+        out.set(start + edges[index], 0f, start + edges[index + 1], barHeight());
+    }
+
+    void addWordRect(RectF out) {
+        float button = dp(KeyboardTheme.BAR_BUTTON_DP);
+        out.set(stripRight, 0f, stripRight + button, barHeight());
+    }
+
+    void expandRect(RectF out) {
+        out.set(right - dp(KeyboardTheme.BAR_BUTTON_DP), 0f, right, barHeight());
+    }
+
+    boolean canScrollLeft() { return stripOffset() > 0.5f; }
+
+    boolean canScrollRight() { return !isExpanded() && stripOffset() < stripMaxScroll - 0.5f; }
+
+    // ------------------------------------------------------------------- touch
+
+    /** Whether a touch belongs to the bar or the open list instead of the keys. */
+    public boolean owns(float x, float y) {
+        if (x < left || x >= right) return false;
+        return y < barHeight() || (isExpanded() && y < listBottom);
     }
 
     public Hit hit(float x, float y) {
         if (x < left || x >= right) return MISS;
-        float bar = barHeight();
-        if (y < bar) {
-            if (x < stripLeft) {
-                return new Hit(Target.PRIVACY, null, null, 0f);
+        RectF rect = new RectF();
+        if (y < barHeight()) {
+            if (x < stripLeft) return new Hit(Target.PRIVACY, null, null);
+            if (showsExpand()) {
+                expandRect(rect);
+                if (rect.contains(x, y)) return new Hit(Target.EXPAND, null, rect);
             }
-            if (showsAddWord() && addWordRect.contains(x, y)) {
-                return new Hit(Target.ADD_WORD, null, new RectF(addWordRect), dp(CHIP_RADIUS_DP));
+            if (showsAddWord()) {
+                addWordRect(rect);
+                if (rect.contains(x, y)) return new Hit(Target.ADD_WORD, null, inset(rect));
             }
-            if (showsStrip() && x > right - dp(KeyboardTheme.EXPAND_BUTTON_DP)) {
-                return new Hit(Target.EXPAND, null, null, 0f);
+            if (x >= stripRight) return MISS;
+            int end = isExpanded() ? inStrip : candidates.size();
+            for (int i = 0; i < end; i++) {
+                chipRect(i, rect);
+                if (rect.contains(x, y)) {
+                    return new Hit(Target.CANDIDATE, candidates.get(i), inset(rect));
+                }
             }
-            for (Hit hit : chipHits) if (hit.rect.contains(x, y)) return hit;
             return MISS;
         }
-        if (expanded) {
-            for (Hit hit : rowHits) if (hit.rect.contains(x, y)) return hit;
-        }
-        return MISS;
+        if (!isExpanded()) return MISS;
+        int index = list.indexAt(x, y, rect);
+        return index < 0 ? MISS : new Hit(Target.CANDIDATE, candidates.get(index), inset(rect));
     }
 
-    /** Whether a touch at y belongs to the bar/list instead of the keys. */
-    public boolean owns(float x, float y) {
-        if (x < left || x >= right) return false;
-        return y < barHeight() || (expanded && y < listBottom);
+    /** The highlight inside a chip, cell or button. */
+    private RectF inset(RectF rect) {
+        rect.inset(dp(2), dp(PILL_INSET_DP));
+        return rect;
     }
 
-    public boolean isInStrip(float x, float y) {
-        return showsStrip() && y < barHeight() && x >= stripLeft && x < stripRight;
-    }
+    public float pillRadius() { return dp(PILL_RADIUS_DP); }
 
-    public void toggleExpanded() {
-        if (!showsStrip()) return;
-        expanded = !expanded;
-        if (expanded) {
-            listScroll = 0;
-            revealFocused = true;
-        }
-    }
-
-    public void scrollStrip(float deltaPx) {
-        stripScroll = KeyboardGeometry.clamp(stripScroll - deltaPx, 0f, stripMaxScroll);
-    }
-
-    public void scrollList(int rows) {
-        listScroll = KeyboardGeometry.clamp(listScroll + rows, 0, maxListScroll());
-    }
-
-    public void drawBackgrounds(Canvas canvas, Paint paint) {
-        if (!showsStrip()) return;
-        float bar = barHeight();
-        canvas.save();
-        canvas.clipRect(stripLeft, 0, stripRight, bar);
-        float x = stripLeft - stripScroll;
-        for (int i = 0; i < candidates.size(); i++) {
-            ImeCandidate candidate = candidates.get(i);
-            if (x + chipWidths[i] > stripLeft && x < stripRight) {
-                paint.setColor(candidate.focused
-                        ? KeyboardTheme.HIGHLIGHT : KeyboardTheme.CANDIDATE_CHIP);
-                canvas.drawRoundRect(x, dp(CHIP_INSET_DP), x + chipWidths[i],
-                        bar - dp(CHIP_INSET_DP), dp(CHIP_RADIUS_DP), dp(CHIP_RADIUS_DP), paint);
-            }
-            x += chipWidths[i] + dp(CHIP_GAP_DP);
-        }
-        canvas.restore();
-        if (showsAddWord()) {
-            paint.setColor(KeyboardTheme.CANDIDATE_CHIP);
-            canvas.drawRoundRect(addWordRect, dp(CHIP_RADIUS_DP), dp(CHIP_RADIUS_DP), paint);
-        }
-        if (!expanded) return;
-        for (Hit hit : rowHits) {
-            paint.setColor(hit.candidate.focused
-                    ? KeyboardTheme.HIGHLIGHT : KeyboardTheme.CANDIDATE_ROW);
-            canvas.drawRoundRect(hit.rect, dp(ROW_RADIUS_DP), dp(ROW_RADIUS_DP), paint);
+    /** Moves the strip (touch started in the bar) or the open list with the finger. */
+    public void drag(boolean inList, float dx, float dy) {
+        if (inList) {
+            listScroller.forceFinished(true);
+            list.scrollTo(list.scroll() - dy);
+        } else if (!isExpanded()) {
+            stripScroller.forceFinished(true);
+            stripScroll = KeyboardGeometry.clamp(stripScroll - dx, 0f, stripMaxScroll);
         }
     }
 
-    public void drawLabels(Canvas canvas, Paint paint, String unavailableNotice) {
-        float bar = barHeight();
-        paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(dp(12));
-        paint.setColor(privateMode ? KeyboardTheme.PRIVATE_BADGE : KeyboardTheme.NORMAL_BADGE);
-        canvas.drawText(privateMode ? "P" : "p", left + dp(KeyboardTheme.PRIVACY_BADGE_DP / 2f),
-                centeredY(paint, bar / 2f), paint);
+    /** Whether the open list has more than fits; a shorter one closes with a swipe up. */
+    public boolean listScrolls() { return list.maxScroll > 0f; }
 
-        if (showsUnavailableNotice()) {
-            paint.setTextAlign(Paint.Align.LEFT);
-            paint.setColor(KeyboardTheme.WARNING_TEXT);
-            paint.setTextSize(dp(13));
-            canvas.drawText(unavailableNotice, stripLeft + dp(2), centeredY(paint, bar / 2f), paint);
+    /** The finger takes hold of the list to pull it out or push it back. */
+    public void grabList() {
+        prepareList();
+        expansion.grab();
+    }
+
+    /** Moves the list with the finger; true when it now leans to the other end. */
+    public boolean pullList(float dy) {
+        return expansion.pull(dy / Math.max(1f, listBottom - barHeight()), showsExpand());
+    }
+
+    /** The finger left at this speed (px/s); true when that alone turned the list around. */
+    public boolean releaseList(float velocityY) {
+        boolean turned = expansion.release(
+                velocityY / Math.max(1f, listBottom - barHeight()), showsExpand(), now());
+        skipDisabledAnimation();
+        return turned;
+    }
+
+    /** The touch was taken away: back to where the list was. */
+    public void cancelPull() {
+        if (expansion.isPulled()) moveTo(isExpanded());
+    }
+
+    /** Lets the strip or list run on after the finger left at this speed (px/s). */
+    public void fling(boolean inList, float velocityX, float velocityY) {
+        // At its end already: nothing to run, so the next touch is a tap.
+        float listScroll = list.scroll();
+        if (inList ? velocityY < 0 && listScroll >= list.maxScroll || velocityY > 0 && listScroll <= 0
+                : velocityX < 0 && !canScrollRight() || velocityX > 0 && !canScrollLeft()) {
             return;
         }
-        if (!showsStrip()) return;
-
-        canvas.save();
-        canvas.clipRect(stripLeft, 0, stripRight, bar);
-        paint.setTextSize(dp(CHIP_TEXT_DP));
-        paint.setColor(KeyboardTheme.CANDIDATE_LABEL);
-        float x = stripLeft - stripScroll;
-        for (int i = 0; i < candidates.size(); i++) {
-            if (x + chipWidths[i] > stripLeft && x < stripRight) {
-                canvas.drawText(candidates.get(i).value, x + chipWidths[i] / 2f,
-                        centeredY(paint, bar / 2f), paint);
-            }
-            x += chipWidths[i] + dp(CHIP_GAP_DP);
-        }
-        canvas.restore();
-
-        if (showsAddWord()) {
-            paint.setColor(KeyboardTheme.CANDIDATE_LABEL);
-            paint.setTextSize(dp(18));
-            canvas.drawText("+", addWordRect.centerX(), centeredY(paint, addWordRect.centerY()), paint);
-        }
-        paint.setColor(KeyboardTheme.BAR_ICON);
-        paint.setTextSize(dp(18));
-        canvas.drawText(expanded ? "⌃" : "⌄", right - dp(18), centeredY(paint, bar / 2f), paint);
-
-        if (!expanded) return;
-        for (Hit hit : rowHits) {
-            paint.setTextAlign(Paint.Align.LEFT);
-            paint.setTextSize(dp(16));
-            paint.setColor(KeyboardTheme.CANDIDATE_ROW_LABEL);
-            canvas.drawText(hit.candidate.value, hit.rect.left + dp(12),
-                    centeredY(paint, hit.rect.centerY()), paint);
-            if (!hit.candidate.label.isEmpty()) {
-                paint.setTextAlign(Paint.Align.RIGHT);
-                paint.setTextSize(dp(11));
-                paint.setColor(KeyboardTheme.CANDIDATE_ANNOTATION);
-                canvas.drawText(hit.candidate.label, hit.rect.right - dp(12),
-                        centeredY(paint, hit.rect.centerY()), paint);
-            }
+        if (inList) {
+            listScroller.fling(0, Math.round(listScroll), 0, Math.round(-velocityY),
+                    0, 0, 0, (int) list.maxScroll);
+        } else if (!isExpanded()) {
+            stripScroller.fling(Math.round(stripScroll), 0, Math.round(-velocityX), 0,
+                    0, (int) stripMaxScroll, 0, 0);
         }
     }
 
-    static float centeredY(Paint paint, float center) {
-        Paint.FontMetrics metrics = paint.getFontMetrics();
-        return center - (metrics.ascent + metrics.descent) / 2f;
+    /** Stops a running fling; true when there was one, so the touch must not also tap. */
+    public boolean stopFling() {
+        boolean running = !stripScroller.isFinished() || !listScroller.isFinished();
+        stripScroller.forceFinished(true);
+        listScroller.forceFinished(true);
+        return running;
     }
 
-    private float dp(float value) {
-        return KeyboardGeometry.dpToPx(value, density);
+    /** Advances every movement to this frame; true while another frame is needed. */
+    public boolean animate() {
+        boolean running = expansion.animate(now());
+        if (!isExpanded() && expansion.fraction() <= 0f) leaving = null;
+        if (stripScroller.computeScrollOffset()) {
+            stripScroll = KeyboardGeometry.clamp(stripScroller.getCurrX(), 0f, stripMaxScroll);
+            running = true;
+        }
+        if (listScroller.computeScrollOffset()) {
+            list.scrollTo(listScroller.getCurrY());
+            running = true;
+        }
+        return running;
     }
+
+    float dp(float value) { return KeyboardGeometry.dpToPx(value, density); }
 }

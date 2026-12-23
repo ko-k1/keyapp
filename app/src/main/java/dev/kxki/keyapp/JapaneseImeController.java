@@ -6,14 +6,18 @@ import android.os.Looper;
 
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import dev.kxki.keyapp.ime.CandidateReader;
+import dev.kxki.keyapp.ime.Composition;
+import dev.kxki.keyapp.ime.EditBatch;
 import dev.kxki.keyapp.ime.ImeCandidate;
 import dev.kxki.keyapp.ime.ImeListener;
 import dev.kxki.keyapp.ime.ImeState;
@@ -26,73 +30,49 @@ import dev.kxki.keyapp.userdict.SharedPreferencesUserDictionary;
 import dev.kxki.keyapp.userdict.UserDictionaryEntry;
 import dev.kxki.keyapp.userdict.UserDictionaryProvider;
 
-import java.util.ArrayList;
-
 /**
- * Serializes Mozc and projects its protocol output into Android edit operations.
+ * Turns keys into Mozc commands and Mozc's output into edits.
  *
- * <p>Coordinate model (KAI-01): Mozc's {@code Preedit.cursor} and {@code MOVE_CURSOR}
- * are expressed in <em>visible</em> code points (concatenated segment values).
- * The reading ({@code rawKana}) is the concatenated segment keys and usually has
- * a different length once conversion produces kanji. This controller therefore
- * keeps two cursors:
- * <ul>
- *   <li>{@code preeditCursor}/{@code preeditLength} — visible coordinates, shown
- *       in the editor and sent to Mozc.</li>
- *   <li>{@code readingCursor} — code-point offset inside {@code rawKana}.</li>
- * </ul>
- * They are related by {@link #visibleToReading} / {@link #readingToVisible}
- * using the last segment map. Segment boundaries map exactly; positions inside
- * a converted segment map proportionally (rounded) because value and key have
- * no character-level alignment. When Mozc is unavailable the composition is
- * kana-only, so visible == reading and both cursors coincide.
+ * <p>Every public call queues one step on the engine thread. The step works on
+ * {@link Composition} and collects its edits in an {@link EditBatch}, which is
+ * delivered on the main thread unless a newer editor (token) took over.
  *
- * <p>Session recovery (KAI-02): a recreated Mozc session starts empty. Callers
- * detect a fresh session ({@code hadSession == false}) and restore the full
- * reading with {@code UPDATE_COMPOSITION} instead of sending an incremental
- * key that would drop the prior text. If restoration is impossible the
- * controller falls back to kana-only mode and never silently discards text.
+ * <p>Text is never lost to an engine failure: keys are applied to the reading
+ * first, a recreated session gets the full reading back, and without any
+ * session the composition continues as plain kana.
  */
 public final class JapaneseImeController implements TextEngine {
+    /** Negative ids for locally injected user-dictionary candidates. */
+    static final int USER_DICT_ID_BASE = -1000000;
+    static final int MAX_USER_CANDIDATES = 3;
+    static final String USER_DICT_LABEL = "辞書";
 
     private final SessionManager sessions;
     private final ImeListener listener;
     private final Executor serial;
     private final Executor callbacks;
     private final ExecutorService ownedExecutor;
-    private final AtomicLong currentToken = new AtomicLong();
     private final UserDictionaryProvider userDictionary;
+    /** Identifies the editor and composition; edits of older ones are dropped. */
+    private final AtomicLong currentToken = new AtomicLong();
+    /** Steps whose edits have not reached the editor yet. */
+    private final AtomicInteger undelivered = new AtomicInteger();
 
-    /** Negative ids for locally injected user-dictionary candidates. */
-    static final int USER_DICT_ID_BASE = -1000000;
-    static final int MAX_USER_CANDIDATES = 3;
-    static final String USER_DICT_LABEL = "辞書";
+    /** Caller's thread: the last {@link #setJapanese} of this editor. */
+    private boolean wantsJapanese;
 
-    /** One Mozc preedit segment: visible value and its reading key. */
-    static final class Segment {
-        final String value;
-        final String key;
-        Segment(String value, String key) {
-            this.value = value == null ? "" : value;
-            this.key = key == null ? "" : key;
-        }
-    }
+    private volatile boolean privateMode;
+    /** Reading after the last step, for other threads. */
+    private volatile String publishedReading = "";
 
     // Accessed only by serial.
-    private boolean japanese;
-    private boolean privateMode;
-    private volatile String rawKana = "";
-    /** Visible preedit text (concatenated segment values, or rawKana in fallback). */
-    private String visiblePreedit = "";
-    /** Visible cursor in code points of visiblePreedit; unit of Mozc cursor. */
-    private int preeditLength;
-    private int preeditCursor;
-    /** Reading cursor in code points of rawKana. */
-    private int readingCursor;
-    /** Last segment map from Mozc; empty in kana-only fallback mode. */
-    private List<Segment> segments = Collections.emptyList();
+    private final Composition composition = new Composition();
     private List<ImeCandidate> candidates = Collections.emptyList();
-    private List<ImeCandidate> lastUserCandidates = Collections.emptyList();
+    private List<ImeCandidate> userCandidates = Collections.emptyList();
+    private boolean japanese;
+    private EditBatch batch;
+    private boolean stateChanged;
+    private long stepToken;
 
     public JapaneseImeController(Context context, ImeListener listener) {
         this.sessions = new SessionManager(new MozcEngine(context));
@@ -104,8 +84,7 @@ public final class JapaneseImeController implements TextEngine {
             return thread;
         });
         this.serial = ownedExecutor;
-        Handler main = new Handler(Looper.getMainLooper());
-        this.callbacks = runnable -> main.post(runnable);
+        this.callbacks = new Handler(Looper.getMainLooper())::post;
     }
 
     public JapaneseImeController(ImeTransport transport, ImeListener listener, Executor serial, Executor callbacks) {
@@ -124,396 +103,78 @@ public final class JapaneseImeController implements TextEngine {
 
     static UserDictionaryProvider emptyUserDictionary() {
         return new UserDictionaryProvider() {
-            @Override public java.util.List<UserDictionaryEntry> entries() {
-                return Collections.emptyList();
-            }
+            @Override public List<UserDictionaryEntry> entries() { return Collections.emptyList(); }
             @Override public boolean add(String reading, String word) { return false; }
         };
     }
 
+    // --------------------------------------------------------------- lifecycle
+
     @Override public long begin(boolean isPrivate) {
         long token = currentToken.incrementAndGet();
-        serial.execute(() -> {
-            if (!isCurrent(token)) return;
+        wantsJapanese = false;
+        configure(false, () -> {
             sessions.deleteSession();
             japanese = false;
             privateMode = isPrivate;
-            clearComposition();
+            clearAll();
             sessions.open();
-            emitState(token);
         });
         return token;
     }
 
     @Override public void setJapanese(boolean enabled) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token) || japanese == enabled) return;
-            if (!enabled) finishCurrent(token, true);
+        if (wantsJapanese == enabled) return;
+        wantsJapanese = enabled;
+        configure(!enabled, () -> {
+            if (!enabled) finishCurrent();
             japanese = enabled;
-            if (enabled) ensureSession(token);
-            emitState(token);
+            if (enabled) ensureSession();
+            stateChanged = true;
         });
     }
 
     @Override public void setPrivateMode(boolean enabled) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token)) return;
+        configure(true, () -> {
             privateMode = enabled;
-            if (sessions.hasSession() && sessions.isAvailable()) {
-                sessions.updateRequest(token, privateMode);
+            stateChanged = true;
+            if (sessions.isActive() && !sessions.applyPrivacy(enabled, userWords())) {
+                // Typing on without suggestions beats learning a secret.
+                sessions.deleteSession();
+                fallBackToKana();
             }
-            emitState(token);
-        });
-    }
-
-    @Override public void kana(String kana) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token) || !japanese || kana.isEmpty()) return;
-            String readingBefore = rawKana;
-            boolean hadPriorText = !readingBefore.isEmpty();
-            boolean hadSession = sessions.hasSession() && sessions.isAvailable();
-            // Optimistic kana-only state: insert in *reading* coordinates.
-            String updated = KanaTable.insertCodePoints(rawKana, readingCursor, kana);
-            int updatedCursor = readingCursor + KanaTable.codePointLength(kana);
-            rawKana = updated;
-            readingCursor = updatedCursor;
-            setFallbackVisible(updated, updatedCursor);
-            if (!ensureSession(token)) {
-                emitComposing(token, rawKana, readingCursor);
-                emitState(token);
-                return;
-            }
-            boolean isNewSession = !hadSession;
-            if (isNewSession && hadPriorText) {
-                // Fresh session is empty; restore the full reading (including the
-                // new kana) instead of an incremental key that would lose history.
-                restoreComposition(token, updated, updatedCursor);
-                return;
-            }
-            ProtoCommands.KeyEvent key = ProtoCommands.KeyEvent.newBuilder()
-                    .setKeyString(kana)
-                    .setInputStyle(ProtoCommands.KeyEvent.InputStyle.AS_IS)
-                    .setMode(ProtoCommands.CompositionMode.HIRAGANA)
-                    .setActivated(true)
-                    .build();
-            project(token, sessions.sendKey(key, token, privateMode));
-        });
-    }
-
-    @Override public void modifyKana() {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token) || !japanese || rawKana.isEmpty() || readingCursor == 0) return;
-            String changed = KanaTable.transformBeforeCursor(rawKana, readingCursor);
-            if (changed.equals(rawKana)) return;
-            rawKana = changed;
-            if (!ensureSession(token)) {
-                setFallbackVisible(changed, readingCursor);
-                emitComposing(token, rawKana, readingCursor);
-                emitState(token);
-                return;
-            }
-            int targetReading = readingCursor;
-            ProtoCommands.SessionCommand.CompositionEvent event =
-                    ProtoCommands.SessionCommand.CompositionEvent.newBuilder()
-                            .setCompositionString(rawKana)
-                            .setProbability(1)
-                            .build();
-            project(token, sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                    .setType(ProtoCommands.SessionCommand.CommandType.UPDATE_COMPOSITION)
-                    .addCompositionEvents(event)
-                    .build(), token, privateMode));
-            // UPDATE_COMPOSITION resets Mozc's cursor to the end; restore the
-            // reading position mapped back to visible coordinates.
-            if (sessions.hasSession() && preeditLength > 0) {
-                int targetVisible = readingToVisible(segments, targetReading);
-                targetVisible = KanaTable.clamp(targetVisible, 0, preeditLength);
-                if (preeditCursor != targetVisible) {
-                    project(token, sessions.moveMozcCursor(targetVisible, token, privateMode));
-                }
-            }
-        });
-    }
-
-    @Override public void backspace(boolean inJapaneseMode) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token)) return;
-            if (!inJapaneseMode || !japanese) {
-                finishCurrent(token, true);
-                emitDelete(token, 1);
-                return;
-            }
-            if (rawKana.isEmpty()) {
-                // Nothing is composing (at most post-commit suggestions are
-                // shown): Mozc would only dismiss them and the editor would
-                // never see the delete.
-                finishCurrent(token, true);
-                emitDelete(token, 1);
-                return;
-            }
-            boolean hadSession = sessions.hasSession() && sessions.isAvailable();
-            if (!ensureSession(token)) {
-                if (readingCursor == 0) return;
-                rawKana = KanaTable.removeCodePointBefore(rawKana, readingCursor);
-                readingCursor--;
-                setFallbackVisible(rawKana, readingCursor);
-                if (rawKana.isEmpty()) emitFinish(token);
-                else emitComposing(token, rawKana, readingCursor);
-                emitState(token);
-                return;
-            }
-            if (!hadSession && !rawKana.isEmpty()) {
-                // Fresh session is empty; a BACKSPACE key would be a no-op and
-                // the next project would drop the prior reading. Delete locally
-                // and restore the remainder instead.
-                if (readingCursor == 0) {
-                    restoreComposition(token, rawKana, readingCursor);
-                    return;
-                }
-                String updated = KanaTable.removeCodePointBefore(rawKana, readingCursor);
-                int updatedCursor = readingCursor - 1;
-                rawKana = updated;
-                readingCursor = updatedCursor;
-                if (updated.isEmpty()) {
-                    clearComposition();
-                    sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                            .setType(ProtoCommands.SessionCommand.CommandType.RESET_CONTEXT)
-                            .build(), token, privateMode);
-                    emitFinish(token);
-                    emitState(token);
-                    return;
-                }
-                restoreComposition(token, updated, updatedCursor);
-                return;
-            }
-            ProtoCommands.KeyEvent key = ProtoCommands.KeyEvent.newBuilder()
-                    .setSpecialKey(ProtoCommands.KeyEvent.SpecialKey.BACKSPACE)
-                    .build();
-            project(token, sessions.sendKey(key, token, privateMode));
-            if (!sessions.hasSession() && !rawKana.isEmpty() && readingCursor > 0) {
-                // The BACKSPACE never reached Mozc (session died). Apply the
-                // deletion locally and restore the remainder so one keypress
-                // always deletes exactly one kana instead of doing nothing.
-                String updated = KanaTable.removeCodePointBefore(rawKana, readingCursor);
-                int updatedCursor = readingCursor - 1;
-                rawKana = updated;
-                readingCursor = updatedCursor;
-                if (updated.isEmpty()) {
-                    clearComposition();
-                    emitFinish(token);
-                    emitState(token);
-                    return;
-                }
-                restoreComposition(token, updated, updatedCursor);
-            }
-        });
-    }
-
-    @Override public void moveCursor(int horizontal, int vertical) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token) || (horizontal == 0 && vertical == 0)) return;
-            if (preeditLength == 0) {
-                emitEditorCursorMove(token, horizontal, vertical);
-                return;
-            }
-            int target = KanaTable.clamp(preeditCursor + horizontal, 0, preeditLength);
-            if (target == preeditCursor) return;
-            if (sessions.hasSession() && sessions.isAvailable()) {
-                project(token, sessions.moveMozcCursor(target, token, privateMode));
-            } else {
-                // Kana-only fallback: visible == reading, move in reading coords.
-                int readingLength = KanaTable.codePointLength(rawKana);
-                int targetReading = KanaTable.clamp(readingCursor + horizontal, 0, readingLength);
-                readingCursor = targetReading;
-                setFallbackVisible(rawKana, targetReading);
-                emitComposing(token, rawKana, readingCursor);
-            }
-        });
-    }
-
-    @Override public void deleteRange(DeleteRange range) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token)) return;
-            finishCurrent(token, true);
-            emitFinish(token);
-            emitDeleteRange(token, range);
-        });
-    }
-
-    @Override public void space(boolean inJapaneseMode) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token)) return;
-            if (!inJapaneseMode || !japanese || rawKana.isEmpty()) {
-                // With nothing composing, space is always a plain half-width
-                // space; sending SPACE to Mozc while only suggestions were
-                // visible produced a full-width one instead.
-                finishCurrent(token, true);
-                emitCommit(token, " ");
-                return;
-            }
-            boolean hadSession = sessions.hasSession() && sessions.isAvailable();
-            if (!ensureSession(token)) {
-                finishCurrent(token, true);
-                emitCommit(token, " ");
-                return;
-            }
-            if (!hadSession && !rawKana.isEmpty()) {
-                // Restore the composition on the fresh session before converting.
-                ProtoCommands.SessionCommand.CompositionEvent event =
-                        ProtoCommands.SessionCommand.CompositionEvent.newBuilder()
-                                .setCompositionString(rawKana)
-                                .setProbability(1)
-                                .build();
-                ProtoCommands.Command restored = sessions.sendCommand(
-                        ProtoCommands.SessionCommand.newBuilder()
-                                .setType(ProtoCommands.SessionCommand.CommandType.UPDATE_COMPOSITION)
-                                .addCompositionEvents(event)
-                                .build(), token, privateMode);
-                // If restoration fails, preserve text via kana-only fallback.
-                if (restored == null || !restored.hasOutput()
-                        || restored.getOutput().getErrorCode()
-                                != ProtoCommands.Output.ErrorCode.SESSION_SUCCESS) {
-                    project(token, restored);
-                    return;
-                }
-                project(token, restored);
-                if (!sessions.hasSession()) {
-                    return;
-                }
-                // Restore cursor to the reading position before converting.
-                int targetVisible = readingToVisible(segments, readingCursor);
-                targetVisible = KanaTable.clamp(targetVisible, 0, preeditLength);
-                if (preeditCursor != targetVisible) {
-                    project(token, sessions.moveMozcCursor(targetVisible, token, privateMode));
-                    if (!sessions.hasSession()) return;
-                }
-            }
-            ProtoCommands.KeyEvent key = ProtoCommands.KeyEvent.newBuilder()
-                    .setSpecialKey(ProtoCommands.KeyEvent.SpecialKey.SPACE)
-                    .build();
-            project(token, sessions.sendKey(key, token, privateMode));
-        });
-    }
-
-    @Override public void selectCandidate(int candidateId) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token)) return;
-            if (candidateId < 0) {
-                commitUserCandidate(token, candidateId);
-                return;
-            }
-            if (!sessions.hasSession() || !sessions.isAvailable()) return;
-            project(token, sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                    .setType(ProtoCommands.SessionCommand.CommandType.SUBMIT_CANDIDATE)
-                    .setId(candidateId)
-                    .build(), token, privateMode));
-        });
-    }
-
-    @Override public String composingReading() {
-        return japanese ? rawKana : "";
-    }
-
-    @Override public boolean addUserWord(String reading, String word) {
-        if (privateMode) return false;
-        boolean added = userDictionary.add(reading, word);
-        if (added) {
-            long token = currentToken.get();
-            serial.execute(() -> {
-                if (isCurrent(token)) emitState(token);
-            });
-        }
-        return added;
-    }
-
-    private void commitUserCandidate(long token, int candidateId) {
-        String word = null;
-        for (ImeCandidate candidate : lastUserCandidates) {
-            if (candidate.id == candidateId) {
-                word = candidate.value;
-                break;
-            }
-        }
-        if (word == null || word.isEmpty()) return;
-        if (sessions.hasSession() && sessions.isAvailable()) {
-            sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                    .setType(ProtoCommands.SessionCommand.CommandType.REVERT)
-                    .build(), token, privateMode);
-            sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                    .setType(ProtoCommands.SessionCommand.CommandType.RESET_CONTEXT)
-                    .build(), token, privateMode);
-        }
-        final String committed = word;
-        clearComposition();
-        lastUserCandidates = Collections.emptyList();
-        emitCommit(token, committed);
-        emitFinish(token);
-        emitState(token);
-    }
-
-    @Override public void rawText(String text) {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token) || text.isEmpty()) return;
-            finishCurrent(token, true);
-            emitCommit(token, text);
-        });
-    }
-
-    @Override public void enter() {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (!isCurrent(token)) return;
-            if (!rawKana.isEmpty()) {
-                finishCurrent(token, true);
-                return;
-            }
-            finishCurrent(token, true); // dismiss post-commit suggestions
-            emitEditorAction(token);
         });
     }
 
     @Override public void finish() {
-        long token = currentToken.get();
-        serial.execute(() -> {
-            if (isCurrent(token)) finishCurrent(token, true);
+        configure(true, () -> {
+            finishCurrent();
+            sessions.saveLearning();
         });
     }
 
     @Override public long resetComposition() {
         long token = currentToken.incrementAndGet();
-        serial.execute(() -> {
-            if (!isCurrent(token)) return;
-            if ((!rawKana.isEmpty() || !candidates.isEmpty())
-                    && sessions.hasSession() && sessions.isAvailable()) {
-                sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                        .setType(ProtoCommands.SessionCommand.CommandType.REVERT)
-                        .build(), token, privateMode);
-                sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                        .setType(ProtoCommands.SessionCommand.CommandType.RESET_CONTEXT)
-                        .build(), token, privateMode);
+        configure(true, () -> {
+            if (!composition.isEmpty() && sessions.isActive()) {
+                sessions.send(ProtoCommands.SessionCommand.CommandType.REVERT);
+                resetContext();
+            } else {
+                dismissSuggestions();
             }
-            clearComposition();
-            lastUserCandidates = Collections.emptyList();
-            emitState(token);
+            clearAll();
         });
         return token;
     }
 
     @Override public void abandon() {
         currentToken.incrementAndGet();
-        serial.execute(() -> {
+        wantsJapanese = false;
+        configure(false, () -> {
             sessions.deleteSession();
             japanese = false;
-            clearComposition();
+            clearAll();
+            sessions.saveLearning();
         });
     }
 
@@ -522,217 +183,154 @@ public final class JapaneseImeController implements TextEngine {
         if (ownedExecutor != null) ownedExecutor.shutdown();
     }
 
-    private boolean ensureSession(long token) {
-        return sessions.ensureSession(token, privateMode);
+    @Override public boolean isIdle() { return undelivered.get() == 0; }
+
+    // -------------------------------------------------------------------- keys
+
+    @Override public void kana(String kana) {
+        queue(() -> {
+            if (!japanese || kana.isEmpty()) return;
+            boolean isNewText = composition.isEmpty();
+            boolean hadSession = sessions.isActive();
+            composition.insert(kana);
+            if (!ensureSession()) showComposition();
+            else if (hadSession || isNewText) project(sessions.insert(kana));
+            else restoreReading();
+        });
     }
 
-    /**
-     * Restores a kana-only reading on a fresh session and projects the result.
-     * Used after session recreation so prior text is never silently dropped.
-     * Falls back to kana-only display when Mozc reports failure.
-     */
-    private void restoreComposition(long token, String reading, int cursor) {
-        ProtoCommands.SessionCommand.CompositionEvent event =
-                ProtoCommands.SessionCommand.CompositionEvent.newBuilder()
-                        .setCompositionString(reading)
-                        .setProbability(1)
-                        .build();
-        project(token, sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                .setType(ProtoCommands.SessionCommand.CommandType.UPDATE_COMPOSITION)
-                .addCompositionEvents(event)
-                .build(), token, privateMode));
-        if (sessions.hasSession() && preeditLength > 0) {
-            int targetVisible = readingToVisible(segments, cursor);
-            targetVisible = KanaTable.clamp(targetVisible, 0, preeditLength);
-            if (preeditCursor != targetVisible) {
-                project(token, sessions.moveMozcCursor(targetVisible, token, privateMode));
-            }
-        }
+    @Override public void modifyKana() {
+        queue(() -> {
+            if (!japanese) return;
+            int cursor = composition.readingCursor();
+            String changed = KanaTable.transformBeforeCursor(composition.reading(), cursor);
+            if (cursor == 0 || changed.equals(composition.reading())) return;
+            composition.setKana(changed, cursor);
+            if (ensureSession()) restoreReading(); else showComposition();
+        });
     }
 
-    private void project(long token, ProtoCommands.Command command) {
-        if (command == null || !command.hasOutput()
-                || command.getOutput().getErrorCode() != ProtoCommands.Output.ErrorCode.SESSION_SUCCESS) {
-            // Mozc state is no longer trustworthy. Keep the reading in
-            // kana-only fallback coordinates instead of a stale visible cursor.
-            sessions.invalidate();
-            segments = Collections.emptyList();
-            setFallbackVisible(rawKana, readingCursor);
-            candidates = Collections.emptyList();
-            emitComposing(token, rawKana, readingCursor);
-            emitState(token);
-            return;
-        }
-        ProtoCommands.Output output = command.getOutput();
-        if (output.hasDeletionRange() && output.getDeletionRange().getLength() > 0) {
-            emitFinish(token);
-            emitDelete(token, output.getDeletionRange().getLength());
-        }
-        if (output.hasResult() && !output.getResult().getValue().isEmpty()) {
-            emitCommit(token, output.getResult().getValue());
-            clearComposition();
-        }
-
-        if (output.hasPreedit()) {
-            StringBuilder visible = new StringBuilder();
-            StringBuilder reading = new StringBuilder();
-            List<Segment> nextSegments = new ArrayList<>();
-            for (ProtoCommands.Preedit.Segment segment : output.getPreedit().getSegmentList()) {
-                String value = segment.getValue();
-                String key = segment.hasKey() ? segment.getKey() : segment.getValue();
-                visible.append(value);
-                reading.append(key);
-                nextSegments.add(new Segment(value, key));
-            }
-            rawKana = reading.toString();
-            visiblePreedit = visible.toString();
-            segments = Collections.unmodifiableList(nextSegments);
-            preeditLength = KanaTable.codePointLength(visiblePreedit);
-            // Mozc cursor is in visible coordinates.
-            preeditCursor = KanaTable.clamp(output.getPreedit().getCursor(), 0, preeditLength);
-            readingCursor = visibleToReading(segments, preeditCursor);
-            emitComposing(token, visiblePreedit, preeditCursor);
-        } else {
-            clearComposition();
-            emitFinish(token);
-        }
-        if (CandidateReader.hasCandidateList(output, privateMode)) {
-            candidates = CandidateReader.read(output, privateMode);
-        } else if (!output.hasCandidateWindow()) {
-            candidates = Collections.emptyList();
-        }
-        if (output.hasCandidateWindow()) {
-            candidates = CandidateReader.updateFocus(candidates, output.getCandidateWindow());
-        }
-        emitState(token);
-    }
-
-    private void finishCurrent(long token, boolean submit) {
-        if (rawKana.isEmpty() && candidates.isEmpty()) return;
-        String fallback = rawKana;
-        if (sessions.hasSession() && sessions.isAvailable()) {
-            ProtoCommands.Command result = sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                    .setType(submit ? ProtoCommands.SessionCommand.CommandType.SUBMIT
-                            : ProtoCommands.SessionCommand.CommandType.REVERT)
-                    .build(), token, privateMode);
-            if (result != null) {
-                project(token, result);
-                sessions.sendCommand(ProtoCommands.SessionCommand.newBuilder()
-                        .setType(ProtoCommands.SessionCommand.CommandType.RESET_CONTEXT)
-                        .build(), token, privateMode);
-                clearComposition();
-                emitState(token);
+    @Override public void backspace(boolean inJapaneseMode) {
+        queue(() -> {
+            if (!inJapaneseMode || !japanese || composition.isEmpty()) {
+                // Mozc would only dismiss its suggestions; the editor has to delete.
+                finishCurrent();
+                emit(token -> listener.onBackspace(token));
                 return;
             }
-        }
-        if (submit && !fallback.isEmpty()) emitCommit(token, fallback); else emitFinish(token);
-        clearComposition();
-        emitState(token);
-    }
-
-    /** Single source of truth reset for composition state (KAI-03). */
-    private void clearComposition() {
-        rawKana = "";
-        visiblePreedit = "";
-        preeditLength = 0;
-        preeditCursor = 0;
-        readingCursor = 0;
-        segments = Collections.emptyList();
-        candidates = Collections.emptyList();
-    }
-
-    /** Sets kana-only fallback state where visible == reading. */
-    private void setFallbackVisible(String reading, int cursor) {
-        String text = reading == null ? "" : reading;
-        visiblePreedit = text;
-        preeditLength = KanaTable.codePointLength(text);
-        int clamped = KanaTable.clamp(cursor, 0, preeditLength);
-        preeditCursor = clamped;
-        readingCursor = clamped;
-        segments = Collections.emptyList();
-    }
-
-    /**
-     * Maps a visible preedit cursor to a reading cursor using segment boundaries.
-     * Boundaries map exactly; interior positions scale proportionally (rounded).
-     */
-    static int visibleToReading(List<Segment> map, int visibleCursor) {
-        if (map == null || map.isEmpty()) return Math.max(0, visibleCursor);
-        int clamped = Math.max(0, visibleCursor);
-        int visiblePos = 0;
-        int readingPos = 0;
-        for (Segment segment : map) {
-            int valueLen = KanaTable.codePointLength(segment.value);
-            int keyLen = KanaTable.codePointLength(segment.key);
-            if (clamped <= visiblePos + valueLen) {
-                int offset = clamped - visiblePos;
-                if (offset <= 0) return readingPos;
-                if (offset >= valueLen) return readingPos + keyLen;
-                if (valueLen == 0) return readingPos;
-                long scaled = (long) offset * (long) keyLen + (valueLen / 2);
-                return readingPos + (int) (scaled / valueLen);
+            if (sessions.isActive()) {
+                project(sessions.press(ProtoCommands.KeyEvent.SpecialKey.BACKSPACE));
+                if (sessions.isActive()) return;
             }
-            visiblePos += valueLen;
-            readingPos += keyLen;
-        }
-        return readingPos;
-    }
-
-    /** Inverse of {@link #visibleToReading}. */
-    static int readingToVisible(List<Segment> map, int readingCursor) {
-        if (map == null || map.isEmpty()) return Math.max(0, readingCursor);
-        int clamped = Math.max(0, readingCursor);
-        int visiblePos = 0;
-        int readingPos = 0;
-        for (Segment segment : map) {
-            int valueLen = KanaTable.codePointLength(segment.value);
-            int keyLen = KanaTable.codePointLength(segment.key);
-            if (clamped <= readingPos + keyLen) {
-                int offset = clamped - readingPos;
-                if (offset <= 0) return visiblePos;
-                if (offset >= keyLen) return visiblePos + valueLen;
-                if (keyLen == 0) return visiblePos;
-                long scaled = (long) offset * (long) valueLen + (keyLen / 2);
-                return visiblePos + (int) (scaled / keyLen);
+            // The key never reached an engine that knows this text.
+            composition.deleteBeforeCursor();
+            if (composition.isEmpty()) {
+                clearAll();
+                emitFinish();
+            } else if (ensureSession()) {
+                restoreReading();
+            } else {
+                showComposition();
             }
-            visiblePos += valueLen;
-            readingPos += keyLen;
+        });
+    }
+
+    @Override public void moveCursor(int horizontal, int vertical) {
+        if (horizontal == 0 && vertical == 0) return;
+        queue(() -> {
+            if (composition.isEmpty()) {
+                emit(token -> listener.onEditorCursorMove(token, horizontal, vertical));
+                return;
+            }
+            int target = KanaTable.clamp(
+                    composition.visibleCursor() + horizontal, 0, composition.visibleLength());
+            if (target == composition.visibleCursor()) return;
+            if (sessions.isActive()) {
+                project(sessions.moveCursor(target));
+            } else {
+                composition.setKana(composition.reading(), composition.readingCursor() + horizontal);
+                showComposition();
+            }
+        });
+    }
+
+    @Override public void deleteRange(DeleteRange range) {
+        queue(() -> {
+            finishCurrent();
+            emitFinish();
+            emit(token -> listener.onDeleteRange(token, range));
+        });
+    }
+
+    @Override public void space(boolean inJapaneseMode) {
+        queue(() -> {
+            boolean hadSession = sessions.isActive();
+            if (!inJapaneseMode || !japanese || composition.isEmpty() || !ensureSession()) {
+                // With nothing to convert, space is always a plain half-width one.
+                finishCurrent();
+                emitCommit(" ");
+                return;
+            }
+            if (!hadSession) restoreReading();
+            if (sessions.isActive()) project(sessions.press(ProtoCommands.KeyEvent.SpecialKey.SPACE));
+        });
+    }
+
+    @Override public void rawText(String text) {
+        if (text.isEmpty()) return;
+        queue(() -> {
+            finishCurrent();
+            emitCommit(text);
+        });
+    }
+
+    /** Commits the composition, or performs the editor's action when there is none. */
+    @Override public void enter() {
+        queue(() -> {
+            if (!composition.isEmpty()) {
+                submit(); // suggestions for the next word stay
+                return;
+            }
+            dismissSuggestions();
+            emit(token -> listener.onEditorAction(token));
+        });
+    }
+
+    @Override public void selectCandidate(int candidateId) {
+        queue(() -> {
+            if (candidateId < 0) commitUserCandidate(candidateId);
+            else if (sessions.isActive()) project(sessions.submitCandidate(candidateId));
+        });
+    }
+
+    // --------------------------------------------------------- user dictionary
+
+    @Override public String composingReading() { return publishedReading; }
+
+    @Override public boolean addUserWord(String reading, String word) {
+        if (privateMode || !userDictionary.add(reading, word)) return false;
+        configure(false, () -> {
+            stateChanged = true;
+            if (sessions.isActive()) sessions.applyPrivacy(privateMode, userWords());
+        });
+        return true;
+    }
+
+    private List<UserDictionaryEntry> userWords() {
+        try {
+            List<UserDictionaryEntry> words = userDictionary.entries();
+            return words == null ? Collections.emptyList() : words;
+        } catch (RuntimeException unreadable) {
+            return Collections.emptyList(); // damaged preferences must not stop typing
         }
-        return visiblePos;
-    }
-
-    private boolean isCurrent(long token) { return currentToken.get() == token; }
-
-    private void emitState(long token) {
-        List<ImeCandidate> displayed = displayedCandidates();
-        ImeState state = new ImeState(sessions.isAvailable(), privateMode, displayed, sessions.error());
-        post(token, () -> listener.onState(token, state));
-    }
-
-    /** Merges local user-dictionary matches ahead of Mozc candidates. */
-    private List<ImeCandidate> displayedCandidates() {
-        List<ImeCandidate> userMatches = userMatches(rawKana, japanese, privateMode);
-        lastUserCandidates = userMatches;
-        if (userMatches.isEmpty()) return candidates;
-        List<ImeCandidate> merged = new ArrayList<>(userMatches.size() + candidates.size());
-        merged.addAll(userMatches);
-        merged.addAll(candidates);
-        return merged;
     }
 
     List<ImeCandidate> userMatches(String reading, boolean japaneseMode, boolean incognito) {
         if (!japaneseMode || incognito || reading == null || reading.isEmpty()) {
             return Collections.emptyList();
         }
-        List<UserDictionaryEntry> all;
-        try {
-            all = userDictionary.entries();
-        } catch (RuntimeException ignored) {
-            return Collections.emptyList();
-        }
-        if (all == null || all.isEmpty()) return Collections.emptyList();
         List<UserDictionaryEntry> matches = new ArrayList<>();
-        for (UserDictionaryEntry entry : all) {
+        for (UserDictionaryEntry entry : userWords()) {
             if (entry != null && entry.reading.startsWith(reading)) matches.add(entry);
         }
         matches.sort((first, second) -> {
@@ -747,28 +345,207 @@ public final class JapaneseImeController implements TextEngine {
         return result;
     }
 
-    private void emitComposing(long token, String text, int cursor) {
-        post(token, () -> listener.onComposing(token, text, cursor));
+    private void commitUserCandidate(int candidateId) {
+        for (ImeCandidate candidate : userCandidates) {
+            if (candidate.id != candidateId || candidate.value.isEmpty()) continue;
+            if (sessions.isActive()) {
+                sessions.send(ProtoCommands.SessionCommand.CommandType.REVERT);
+                resetContext();
+            }
+            clearAll();
+            emitCommit(candidate.value);
+            emitFinish();
+            return;
+        }
     }
-    private void emitCommit(long token, String text) { post(token, () -> listener.onCommit(token, text)); }
-    private void emitDelete(long token, int length) { post(token, () -> listener.onDeleteBefore(token, length)); }
-    private void emitDeleteRange(long token, DeleteRange range) {
-        post(token, () -> listener.onDeleteRange(token, range));
+
+    // ------------------------------------------------------------------ engine
+
+    private boolean ensureSession() {
+        return sessions.ensureSession(stepToken, privateMode, this::userWords);
     }
-    private void emitFinish(long token) {
-        post(token, () -> {
+
+    /** Gives the engine the whole reading again and puts its cursor back. */
+    private void restoreReading() {
+        int cursor = composition.readingCursor();
+        project(sessions.replaceReading(composition.reading()));
+        int target = composition.toVisible(cursor);
+        if (sessions.isActive() && !composition.isEmpty() && target != composition.visibleCursor()) {
+            project(sessions.moveCursor(target));
+        }
+    }
+
+    private void project(ProtoCommands.Command command) {
+        if (!SessionManager.succeeded(command)) {
+            sessions.invalidate();
+            fallBackToKana();
+            return;
+        }
+        ProtoCommands.Output output = command.getOutput();
+        if (output.getDeletionRange().getLength() > 0) {
+            int length = output.getDeletionRange().getLength();
+            emitFinish();
+            emit(token -> listener.onDeleteBefore(token, length));
+        }
+        if (!output.getResult().getValue().isEmpty()) {
+            emitCommit(output.getResult().getValue());
+            candidates = Collections.emptyList();
+        }
+        if (output.hasPreedit()) {
+            composition.set(output.getPreedit());
+            showComposition();
+        } else {
+            composition.clear();
+            candidates = Collections.emptyList();
+            emitFinish();
+        }
+        if (CandidateReader.hasCandidateList(output, privateMode)) {
+            candidates = CandidateReader.read(output, privateMode);
+        } else if (!output.hasCandidateWindow()) {
+            candidates = Collections.emptyList();
+        }
+        if (output.hasCandidateWindow()) {
+            candidates = CandidateReader.updateFocus(candidates, output.getCandidateWindow());
+        }
+        stateChanged = true;
+    }
+
+    private void fallBackToKana() {
+        composition.dropConversion();
+        candidates = Collections.emptyList();
+        showComposition();
+    }
+
+    /** Commits what is composed; Mozc may answer with suggestions for the next word. */
+    private void submit() {
+        if (sessions.isActive()) {
+            ProtoCommands.Command result =
+                    sessions.send(ProtoCommands.SessionCommand.CommandType.SUBMIT);
+            if (SessionManager.succeeded(result)) {
+                project(result);
+                return;
+            }
+            sessions.invalidate();
+        }
+        emitCommit(composition.visible());
+        clearAll();
+        emitFinish();
+    }
+
+    /** Commits what is composed, drops suggestions and starts a new context. */
+    private void finishCurrent() {
+        boolean wasComposing = !composition.isEmpty();
+        if (wasComposing) submit();
+        if (wasComposing || !candidates.isEmpty()) forgetContext();
+    }
+
+    private void dismissSuggestions() {
+        if (!candidates.isEmpty()) forgetContext();
+    }
+
+    private void forgetContext() {
+        if (sessions.isActive()) resetContext();
+        candidates = Collections.emptyList();
+        stateChanged = true;
+    }
+
+    /** Not REVERT: outside a composition that would undo what was just learned. */
+    private void resetContext() {
+        sessions.send(ProtoCommands.SessionCommand.CommandType.RESET_CONTEXT);
+    }
+
+    private void clearAll() {
+        composition.clear();
+        candidates = Collections.emptyList();
+        stateChanged = true;
+    }
+
+    // ------------------------------------------------------------------- edits
+
+    private interface Edit { void run(long token); }
+
+    private void emit(Edit edit) {
+        long token = stepToken;
+        batch.add(() -> edit.run(token));
+    }
+
+    private void emitCommit(String text) {
+        if (!text.isEmpty()) emit(token -> listener.onCommit(token, text));
+    }
+
+    private void emitFinish() {
+        emit(token -> {
             listener.onComposing(token, "", 0);
             listener.onFinishComposing(token);
         });
     }
-    private void emitEditorAction(long token) { post(token, () -> listener.onEditorAction(token)); }
-    private void emitEditorCursorMove(long token, int horizontal, int vertical) {
-        post(token, () -> listener.onEditorCursorMove(token, horizontal, vertical));
+
+    private void showComposition() {
+        String text = composition.visible();
+        int cursor = composition.visibleCursor();
+        long token = stepToken;
+        batch.addComposing(() -> listener.onComposing(token, text, cursor));
+        stateChanged = true;
     }
 
-    private void post(long token, Runnable callback) {
-        callbacks.execute(() -> {
-            if (isCurrent(token)) callback.run();
+    /** Queues a key; it is dropped when its editor is gone by the time it runs. */
+    private void queue(Runnable step) { queue(true, false, step); }
+
+    /** Queues a change of engine state, which has to happen whatever editor follows. */
+    private void configure(boolean edits, Runnable step) { queue(edits, true, step); }
+
+    /**
+     * Runs {@code step} on the engine thread, then delivers its edits.
+     *
+     * @param edits whether the step may change text; until it is delivered
+     *              {@link #isIdle} is false and typed letters have to queue too.
+     *              Loading the engine changes none, so English need not wait for it
+     */
+    private void queue(boolean edits, boolean always, Runnable step) {
+        long token = currentToken.get();
+        if (edits) undelivered.incrementAndGet();
+        serial.execute(() -> {
+            EditBatch result = new EditBatch();
+            if (always || isCurrent(token)) {
+                batch = result;
+                stepToken = token;
+                stateChanged = false;
+                step.run();
+                publishedReading = composition.reading();
+                if (stateChanged) result.setState(state());
+            }
+            callbacks.execute(() -> {
+                if (edits) undelivered.decrementAndGet();
+                result.deliver(listener, token, () -> isCurrent(token));
+            });
         });
+    }
+
+    private boolean isCurrent(long token) { return currentToken.get() == token; }
+
+    private ImeState state() {
+        userCandidates = userMatches(composition.reading(), japanese, privateMode);
+        return new ImeState(sessions.isAvailable(), privateMode,
+                merge(userCandidates, candidates), sessions.error());
+    }
+
+    /** User words lead. One that Mozc offers too keeps Mozc's id, so choosing it is learned. */
+    static List<ImeCandidate> merge(List<ImeCandidate> userWords, List<ImeCandidate> engine) {
+        if (userWords.isEmpty()) return engine;
+        List<ImeCandidate> rest = new ArrayList<>(engine);
+        List<ImeCandidate> merged = new ArrayList<>(userWords.size() + engine.size());
+        for (ImeCandidate word : userWords) {
+            ImeCandidate lead = word;
+            for (int i = 0; i < rest.size(); i++) {
+                ImeCandidate candidate = rest.get(i);
+                if (!candidate.value.equals(word.value)) continue;
+                lead = new ImeCandidate(candidate.id, word.value, word.label, candidate.focused);
+                rest.remove(i);
+                break;
+            }
+            merged.add(lead);
+        }
+        merged.addAll(rest);
+        return merged;
     }
 }

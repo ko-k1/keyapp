@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
+import dev.kxki.keyapp.ime.EditorTextCache;
 import dev.kxki.keyapp.ime.InputConnectionOps;
 import dev.kxki.keyapp.keyboard.DeleteRange;
 
@@ -48,6 +49,25 @@ public final class EditorIntegrationTest {
         assertTrue(editor.editable().length() <= "hello".length());
     }
 
+    @Test public void backspaceRemovesOneVisibleCharacter() {
+        FakeEditor editor = new FakeEditor();
+        InputConnection connection = editor.connection();
+        EditorTextCache cache = new EditorTextCache();
+        cache.reset(0, 0);
+        // Joined family, flag, skin tone, keycap, combining dakuten, plain letter.
+        String[] characters = {"a", "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67",
+                "\uD83C\uDDEF\uD83C\uDDF5", "\uD83D\uDC4D\uD83C\uDFFD", "1\uFE0F\u20E3", "か\u3099"};
+        for (String character : characters) {
+            connection.commitText(character, 1);
+            cache.inserted(character);
+        }
+        for (int left = characters.length - 1; left >= 0; left--) {
+            cache.backspace(connection);
+            assertEquals(String.join("", java.util.Arrays.copyOf(characters, left)),
+                    editor.editable().toString());
+        }
+    }
+
     @Test public void passwordFieldRequestsPrivateMode() {
         EditorInfo info = new EditorInfo();
         info.inputType = android.text.InputType.TYPE_CLASS_TEXT
@@ -56,14 +76,10 @@ public final class EditorIntegrationTest {
     }
 
     private static final class FakeEditor {
-        private final android.widget.EditText view;
-        private final Editable editable;
+        private final View view = new View(ApplicationProvider.getApplicationContext());
+        private final Editable editable = Editable.Factory.getInstance().newEditable("");
 
-        FakeEditor() {
-            view = new android.widget.EditText(ApplicationProvider.getApplicationContext());
-            view.setText("");
-            editable = view.getText();
-        }
+        FakeEditor() { android.text.Selection.setSelection(editable, 0); }
 
         InputConnection connection() {
             EditorInfo info = new EditorInfo();

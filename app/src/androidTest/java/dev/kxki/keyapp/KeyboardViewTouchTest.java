@@ -24,15 +24,21 @@ import org.junit.runner.RunWith;
 import dev.kxki.keyapp.ime.ImeCandidate;
 import dev.kxki.keyapp.keyboard.DeleteRange;
 import dev.kxki.keyapp.keyboard.KeyboardMode;
+import dev.kxki.keyapp.keyboard.KeyboardSettings;
+import dev.kxki.keyapp.keyboard.KeyboardTheme;
 import dev.kxki.keyapp.keyboard.SplitMode;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @RunWith(AndroidJUnit4.class)
 public final class KeyboardViewTouchTest {
     private static final int WIDTH = 1080;
+    /** Longer than a flick slide. */
+    private static final long SLIDE_MS = 250;
 
     private final RecordingAction action = new RecordingAction();
     private KeyboardView view;
@@ -67,16 +73,26 @@ public final class KeyboardViewTouchTest {
 
     @Test public void gapMidpointsHitKeysButOuterMarginDoesNot() {
         float top = keyboardTop();
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 9) / 10f;
-        float horizontalMidpoint = keyboardLeft() + dp(12) + keyWidth + gap / 2f;
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 9) / 10f;
+        float horizontalMidpoint = keyboardLeft() + margin() + keyWidth + gap / 2f;
         float verticalMidpoint = top + keyHeight() + gap / 2f;
 
-        tap(horizontalMidpoint, top + dp(21));
-        tap(qCenter()[0], verticalMidpoint);
-        tap(dp(12) - 1, top + dp(21));
+        tap(horizontalMidpoint - 1, top + dp(21));
+        tap(qCenter()[0], verticalMidpoint - 1);
+        tap(margin() - 1, top + dp(21));
 
         assertEquals(Arrays.asList("q", "q"), action.rawTexts);
+    }
+
+    @Test public void wideGapsHaveNoDeadStrips() {
+        onMain(() -> view.setKeyStyle(KeyboardSettings.MAX_KEY_GAP_DP, 9));
+        float gap = dp(KeyboardSettings.MAX_KEY_GAP_DP);
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 9) / 10f;
+        float x = keyboardLeft() + margin() + keyWidth + gap / 2f;
+        tap(x - 1, keyboardTop() + dp(10));
+        tap(x + 1, keyboardTop() + dp(10));
+        assertEquals(Arrays.asList("q", "w"), action.rawTexts);
     }
 
     @Test public void cancelClearsHighlightsAndDelayedCallbacks() throws Exception {
@@ -114,10 +130,9 @@ public final class KeyboardViewTouchTest {
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{shift});
         Thread.sleep(ViewConfiguration.getLongPressTimeout() + 100L);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        int locked = colorAt(shift[0], sampleY);
-        assertNotEquals(unlocked, locked);
+        assertNotEquals(unlocked, colorAt(shift[0], sampleY));
         touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{shift});
-        assertEquals(locked, colorAt(shift[0], sampleY));
+        assertNotEquals("stays lit while locked", unlocked, colorAt(shift[0], sampleY));
 
         tap(shift[0], shift[1]);
         assertEquals(unlocked, colorAt(shift[0], sampleY));
@@ -155,8 +170,9 @@ public final class KeyboardViewTouchTest {
         List<ImeCandidate> candidates = new ArrayList<>();
         candidates.add(new ImeCandidate(7, "あい", "", false));
         onMain(() -> view.setImeState(candidates, true, false));
-        float sampleX = keyboardLeft() + dp(60);
-        float sampleY = dp(20);
+        // Inside the candidate's highlight, next to its text.
+        float sampleX = keyboardLeft() + dp(KeyboardTheme.BAR_BUTTON_DP + 8);
+        float sampleY = dp(22);
         int idle = colorAt(sampleX, sampleY);
 
         float[] point = {sampleX, sampleY};
@@ -177,18 +193,164 @@ public final class KeyboardViewTouchTest {
             candidates.add(new ImeCandidate(i, "候補候補候補", "", false));
         }
         onMain(() -> view.setImeState(candidates, true, false));
-        colorAt(dp(50), dp(20));
-
         float[] start = {WIDTH / 2f, dp(20)};
         float[] end = {-WIDTH * 4f, dp(20)};
-        touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{start});
-        touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{end});
-        touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{end});
-        colorAt(dp(50), dp(20));
-        tap(WIDTH - dp(90), dp(20));
+        for (int swipe = 0; swipe < 6; swipe++) {
+            touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{start});
+            touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{end});
+            touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{end});
+        }
+        tap(WIDTH - dp(KeyboardTheme.BAR_BUTTON_DP) * 2 - dp(20), dp(20));
 
         assertEquals(29, action.candidateId);
         assertEquals(0, action.addWordRequests);
+    }
+
+    @Test public void expandedListContinuesWhereTheStripEnds() {
+        enterJapanese();
+        List<ImeCandidate> candidates = new ArrayList<>();
+        for (int i = 0; i < 60; i++) candidates.add(new ImeCandidate(i, "候補候補", "", false));
+        onMain(() -> view.setImeState(candidates, true, false));
+        float width = keyboardWidth() - dp(KeyboardTheme.BAR_BUTTON_DP) * 3;
+        int inStrip = (int) (width / dp(KeyboardTheme.CANDIDATE_TEXT_DP * 4 + 24));
+        float expandX = keyboardLeft() + keyboardWidth() - dp(20);
+
+        tap(expandX, dp(20));
+        tap(keyboardLeft() + dp(20), rowCenter(0));
+        assertEquals(inStrip, action.candidateId);
+        assertEquals("the list covers the keys", 0, action.kanas.size());
+
+        // Choosing closed the list, so the keys work again.
+        tap(japaneseKeyCenter(0, 1)[0], japaneseKeyCenter(0, 1)[1]);
+        assertEquals(Arrays.asList("あ"), action.kanas);
+    }
+
+    @Test public void swipingTheBarDownOpensTheListAndUpClosesIt() {
+        int inStrip = showManyCandidates();
+        float x = WIDTH / 2f;
+
+        swipe(x, dp(20), x, rowCenter(3), 200);
+        assertEquals("a swipe chooses nothing", -1, action.candidateId);
+        tap(keyboardLeft() + dp(20), rowCenter(0));
+        assertEquals("open", inStrip, action.candidateId);
+
+        showManyCandidates();
+        swipe(x, dp(20), x, rowCenter(3), 200);
+        swipe(x, dp(30), x, -dp(200), 200);
+        tap(japaneseKeyCenter(0, 1)[0], japaneseKeyCenter(0, 1)[1]);
+        assertEquals("closed", Arrays.asList("あ"), action.kanas);
+    }
+
+    @Test public void aShortFlickOpensTheListButAShortPullDoesNot() {
+        showManyCandidates();
+        float x = WIDTH / 2f;
+        float[] key = japaneseKeyCenter(0, 1);
+
+        swipe(x, dp(10), x, dp(40), 400);
+        tap(key[0], key[1]);
+        assertEquals("a slow short pull falls back", Arrays.asList("あ"), action.kanas);
+
+        swipe(x, dp(10), x, dp(60), 40);
+        tap(key[0], key[1]);
+        assertEquals("a quick one opens", 1, action.kanas.size());
+    }
+
+    @Test public void sidewaysStillScrollsAndTheListStaysClosed() throws Exception {
+        showManyCandidates();
+        swipe(WIDTH * 0.7f, dp(20), WIDTH * 0.2f, dp(34), 200);
+        tap(japaneseKeyCenter(0, 1)[0], japaneseKeyCenter(0, 1)[1]);
+        assertEquals(Arrays.asList("あ"), action.kanas);
+        settle(); // a touch on a moving strip only stops it
+        tap(keyboardLeft() + dp(KeyboardTheme.BAR_BUTTON_DP + 30), dp(20));
+        assertTrue("scrolled", action.candidateId > 0);
+    }
+
+    @Test public void swipeDownWorksWhileTheStripStillCoasts() {
+        int inStrip = showManyCandidates();
+        swipe(WIDTH * 0.8f, dp(20), WIDTH * 0.5f, dp(20), 40);
+        swipe(WIDTH / 2f, dp(20), WIDTH / 2f, rowCenter(3), 200);
+        tap(keyboardLeft() + dp(20), rowCenter(0));
+        assertEquals(inStrip, action.candidateId);
+    }
+
+    @Test public void aCancelledPullPutsTheListBack() {
+        showManyCandidates();
+        float x = WIDTH / 2f;
+        touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{{x, dp(20)}});
+        touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{{x, rowCenter(3)}});
+        touch(MotionEvent.ACTION_CANCEL, new int[]{0}, new float[][]{{x, rowCenter(3)}});
+        tap(japaneseKeyCenter(0, 1)[0], japaneseKeyCenter(0, 1)[1]);
+        assertEquals(Arrays.asList("あ"), action.kanas);
+        assertEquals(-1, action.candidateId);
+    }
+
+    @Test public void theListFollowsTheFinger() {
+        showManyCandidates();
+        float x = WIDTH / 2f;
+        int closed = areaImage();
+        touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{{x, dp(20)}});
+        touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{{x, rowCenter(1)}});
+        int partly = areaImage();
+        touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{{x, rowCenter(2)}});
+        int further = areaImage();
+        assertNotEquals(closed, partly);
+        assertNotEquals(partly, further);
+        touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{{x, dp(20)}});
+        assertEquals("and back again", closed, areaImage());
+        touch(MotionEvent.ACTION_CANCEL, new int[]{0}, new float[][]{{x, dp(20)}});
+    }
+
+    @Test public void theListFoldsAwayAfterAChoice() throws Exception {
+        showManyCandidates();
+        int keysOnly = areaImage();
+        swipe(WIDTH / 2f, dp(20), WIDTH / 2f, rowCenter(3), 200);
+        settle();
+        int open = areaImage();
+        assertNotEquals(keysOnly, open);
+        assertEquals("came to rest", open, areaImage());
+
+        tap(keyboardLeft() + dp(20), rowCenter(0));
+        List<ImeCandidate> next = Arrays.asList(new ImeCandidate(1, "火", "", false));
+        onMain(() -> view.setImeState(next, true, false));
+        assertNotEquals("not at once", keysOnly, areaImage());
+        settle();
+        assertEquals("the keys are back as they were", keysOnly, areaImage());
+    }
+
+    @Test public void latinWordsOnlyGiveALittleAndStayTappable() throws Exception {
+        onMain(() -> view.setCandidates(Arrays.asList(new ImeCandidate(1, "help", "", false),
+                new ImeCandidate(0, "hello", "", false), new ImeCandidate(2, "helped", "", false))));
+        int before = areaImage();
+        float x = WIDTH / 2f;
+        swipe(x, dp(8), x, rowCenter(2), 200);
+        assertEquals("nothing to open, nothing chosen", -1, action.candidateId);
+        settle();
+        assertEquals(before, areaImage());
+
+        swipe(x, dp(8), x, dp(30), 60);
+        assertEquals("a tap that slips down still counts", 0, action.candidateId);
+        tap(qCenter()[0], qCenter()[1]);
+        assertEquals(Arrays.asList("q"), action.rawTexts);
+    }
+
+    @Test public void expandIsOfferedOnlyWhenSomethingIsHidden() {
+        enterJapanese();
+        onMain(() -> view.setImeState(
+                Arrays.asList(new ImeCandidate(1, "火", "", false)), true, false));
+        tap(keyboardLeft() + keyboardWidth() - dp(20), dp(20));
+        assertEquals(1, action.addWordRequests);
+    }
+
+    @Test public void latinSuggestionsFillThreeEqualSlots() {
+        onMain(() -> view.setCandidates(Arrays.asList(new ImeCandidate(1, "help", "", false),
+                new ImeCandidate(0, "hello", "", false), new ImeCandidate(2, "helped", "", false))));
+        float start = keyboardLeft() + dp(KeyboardTheme.BAR_BUTTON_DP);
+        float slot = (keyboardLeft() + keyboardWidth() - dp(6) - start) / 3f;
+        int[] ids = {1, 0, 2};
+        for (int i = 0; i < 3; i++) {
+            tap(start + slot * (i + 0.5f), dp(20));
+            assertEquals(ids[i], action.candidateId);
+        }
     }
 
     @Test public void shortTapSpaceWorksInQwertyAndJapanese() {
@@ -237,94 +399,90 @@ public final class KeyboardViewTouchTest {
         assertEquals(0, action.cursorMoves.size());
     }
 
-    @Test public void japaneseFlickPreviewAppearsOnHoldAndTracksEveryDirection()
-            throws Exception {
+    @Test public void japaneseFlickSlidesInsideTheKey() throws Exception {
         enterJapanese();
         float[] key = japaneseKeyCenter(2, 1);
-        int hidden = flickTileColor(2, 1, 2);
+        int idle = keyImage(2, 1);
+        int neighbor = keyImage(0, 3);
 
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
-        int center = flickTileColor(2, 1, 0);
+        int pressed = keyImage(2, 1);
         Thread.sleep(ViewConfiguration.getLongPressTimeout() + 100L);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        assertNotEquals(hidden, flickTileColor(2, 1, 2));
-        assertEquals(center, flickTileColor(2, 1, 0));
+        int hints = keyImage(2, 1);
+        assertNotEquals("holding shows the four directions", pressed, hints);
 
-        int[] tile = {1, 2, 3, 4};
         int[][] movement = {{-30, 0}, {0, -30}, {30, 0}, {0, 30}};
-        int selected = 0;
-        for (int i = 0; i < movement.length; i++) {
-            float[] moved = {key[0] + dp(movement[i][0]), key[1] + dp(movement[i][1])};
+        Set<Integer> images = new HashSet<>(Arrays.asList(idle, pressed, hints));
+        for (int[] move : movement) {
+            float[] moved = {key[0] + dp(move[0]), key[1] + dp(move[1])};
             touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{moved});
-            if (i == 0) selected = flickTileColor(2, 1, tile[i]);
-            assertEquals(selected, flickTileColor(2, 1, tile[i]));
-            assertEquals(center, flickTileColor(2, 1, 0));
+            Thread.sleep(SLIDE_MS);
+            assertTrue("each direction looks different", images.add(keyImage(2, 1)));
         }
         touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{key});
-        assertEquals(center, flickTileColor(2, 1, 0));
-        assertNotEquals(selected, flickTileColor(2, 1, 1));
+        Thread.sleep(SLIDE_MS);
+        assertEquals(hints, keyImage(2, 1));
+        assertEquals("nothing is drawn outside the key", neighbor, keyImage(0, 3));
         touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{key});
 
         assertEquals(Arrays.asList("ま"), action.kanas);
-        assertEquals(hidden, flickTileColor(2, 1, 2));
+        assertEquals(idle, keyImage(2, 1));
     }
 
-    @Test public void thresholdPreviewAndOutputStayIndependentOfSetting() {
+    @Test public void flickOutputDoesNotDependOnThePreviewSetting() throws Exception {
         enterJapanese();
         float[] key = japaneseKeyCenter(0, 2);
-        int hiddenUp = flickTileColor(0, 2, 2);
-        int hiddenRight = flickTileColor(0, 2, 3);
         float[] right = {key[0] + dp(30), key[1]};
+        float[] left = {key[0] - dp(30), key[1]};
 
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
+        int pressed = keyImage(0, 2);
         touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{right});
-        assertEquals(hiddenUp, flickTileColor(0, 2, 2));
-        assertNotEquals(hiddenRight, flickTileColor(0, 2, 3));
+        Thread.sleep(SLIDE_MS);
+        assertNotEquals(pressed, keyImage(0, 2));
         touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{right});
 
         onMain(() -> view.setFlickPreviewEnabled(false));
-        int hiddenLeft = flickTileColor(0, 2, 1);
-        float[] left = {key[0] - dp(30), key[1]};
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
         touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{left});
-        assertEquals(hiddenLeft, flickTileColor(0, 2, 1));
+        Thread.sleep(SLIDE_MS);
+        assertEquals(pressed, keyImage(0, 2));
         touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{left});
 
         assertEquals(Arrays.asList("け", "き"), action.kanas);
     }
 
-    @Test public void punctuationPreviewCancelsWithoutDispatch() {
+    @Test public void aCanceledFlickTypesNothing() {
         enterJapanese();
         float[] key = japaneseKeyCenter(3, 3);
-        int hidden = flickTileColor(3, 3, 2);
+        int idle = keyImage(3, 3);
         float[] up = {key[0], key[1] - dp(30)};
 
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
         touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{up});
-        assertNotEquals(hidden, flickTileColor(3, 3, 2));
+        assertNotEquals(idle, keyImage(3, 3));
         touch(MotionEvent.ACTION_CANCEL, new int[]{0}, new float[][]{up});
 
-        assertEquals(hidden, flickTileColor(3, 3, 2));
+        assertEquals(idle, keyImage(3, 3));
         assertEquals(0, action.kanas.size());
     }
 
-    @Test public void japaneseDeleteKeepsRepeatAndDirectionalDeletionWithoutPreview()
-            throws Exception {
+    @Test public void japaneseDeleteRepeatsAndDeletesByDirection() throws Exception {
         enterJapanese();
         float[] key = japaneseKeyCenter(0, 4);
-        int hidden = flickTileColor(0, 4, 2);
         float[] left = {key[0] - dp(40), key[1]};
 
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
+        int pressed = keyImage(0, 4);
         touch(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{left});
-        assertEquals(hidden, flickTileColor(0, 4, 2));
+        assertEquals("delete has no flick characters", pressed, keyImage(0, 4));
         touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{left});
         assertEquals(Arrays.asList(DeleteRange.ALL), action.deleteRanges);
 
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{key});
         Thread.sleep(475);
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();
-        assertEquals(hidden, flickTileColor(0, 4, 2));
         touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{key});
         assertTrue(action.backspaces > 0);
     }
@@ -353,11 +511,11 @@ public final class KeyboardViewTouchTest {
             measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         });
         assertEquals(dp(410), view.getMeasuredHeight());
-        int background = colorAt(keyboardLeft() + dp(10), dp(330));
+        int background = colorAt(keyboardLeft() + margin() / 2f, dp(330));
         assertEquals(background, colorAt(dp(5), dp(100)));
         assertEquals(background, colorAt(WIDTH - dp(5), dp(100)));
-        assertEquals(background, colorAt(keyboardLeft() + dp(10), dp(380)));
-        assertEquals(dp(3), Math.round(keyPitch() - keyHeight()));
+        assertEquals(background, colorAt(keyboardLeft() + margin() / 2f, dp(380)));
+        assertEquals(Math.round(gap()), Math.round(keyPitch() - keyHeight()));
         assertEquals(dp(48), Math.round(keyboardTop()));
 
         onMain(() -> view.setResizeMode(true));
@@ -437,10 +595,10 @@ public final class KeyboardViewTouchTest {
         tap(keyboardLeft() + keyboardWidth() / 2f, y);
         assertEquals(0, action.rawTexts.size());
         // Outer keys still type.
-        float[] q = {keyboardLeft() + dp(12) + dp(8), y};
+        float[] q = {keyboardLeft() + margin() + dp(8), y};
         tap(q[0], q[1]);
         assertEquals(Arrays.asList("q"), action.rawTexts);
-        float[] p = {keyboardLeft() + keyboardWidth() - dp(12) - dp(8), y};
+        float[] p = {keyboardLeft() + keyboardWidth() - margin() - dp(8), y};
         tap(p[0], p[1]);
         assertEquals(Arrays.asList("q", "p"), action.rawTexts);
     }
@@ -465,6 +623,64 @@ public final class KeyboardViewTouchTest {
         float[] point = {x, y};
         touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{point});
         touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{point});
+    }
+
+    /** Sixty candidates of equal width; returns how many the strip shows. */
+    private int showManyCandidates() {
+        if (!view.mode().japanese) enterJapanese();
+        List<ImeCandidate> candidates = new ArrayList<>();
+        for (int i = 0; i < 60; i++) candidates.add(new ImeCandidate(i, "候補候補", "", false));
+        onMain(() -> {
+            view.setImeState(new ArrayList<>(), true, false);
+            view.setImeState(candidates, true, false);
+        });
+        float width = keyboardWidth() - dp(KeyboardTheme.BAR_BUTTON_DP) * 3;
+        return (int) (width / dp(KeyboardTheme.CANDIDATE_TEXT_DP * 4 + 24));
+    }
+
+    /** A finger that moves evenly for {@code durationMs}. */
+    private void swipe(float startX, float startY, float endX, float endY, long durationMs) {
+        long start = SystemClock.uptimeMillis();
+        touchAt(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{{startX, startY}}, start);
+        int steps = 8;
+        for (int i = 1; i <= steps; i++) {
+            float part = (float) i / steps;
+            touchAt(MotionEvent.ACTION_MOVE, new int[]{0}, new float[][]{{
+                    startX + (endX - startX) * part, startY + (endY - startY) * part}},
+                    start + durationMs * i / steps);
+        }
+        touchAt(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{{endX, endY}},
+                start + durationMs);
+    }
+
+    /** Lets every running movement end. */
+    private void settle() throws Exception {
+        long end = SystemClock.uptimeMillis() + 3000;
+        int still = 0;
+        for (int last = viewImage(0); still < 3; ) {
+            assertTrue("still moving", SystemClock.uptimeMillis() < end);
+            Thread.sleep(40);
+            int next = viewImage(0);
+            still = next == last ? still + 1 : 0;
+            last = next;
+        }
+    }
+
+    /** Hash of everything below the bar as drawn now. */
+    private int areaImage() { return viewImage(dp(KeyboardTheme.CANDIDATE_BAR_DP)); }
+
+    /** Hash of everything below {@code top} as drawn now. */
+    private int viewImage(int top) {
+        int[] hash = new int[1];
+        onMain(() -> {
+            Bitmap bitmap = Bitmap.createBitmap(WIDTH, view.getHeight(), Bitmap.Config.ARGB_8888);
+            view.draw(new Canvas(bitmap));
+            int[] pixels = new int[WIDTH * (view.getHeight() - top)];
+            bitmap.getPixels(pixels, 0, WIDTH, 0, top, WIDTH, view.getHeight() - top);
+            hash[0] = Arrays.hashCode(pixels);
+            bitmap.recycle();
+        });
+        return hash[0];
     }
 
     private void drag(float startX, float startY, float endX, float endY) {
@@ -520,37 +736,37 @@ public final class KeyboardViewTouchTest {
     private float[] qCenter() { return firstRowCenter(0); }
 
     private float[] firstRowCenter(int index) {
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 9) / 10f;
-        return new float[]{keyboardLeft() + dp(12)
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 9) / 10f;
+        return new float[]{keyboardLeft() + margin()
                 + index * (keyWidth + gap) + keyWidth / 2f, rowCenter(0)};
     }
 
     private float[] thirdRowCenter(int index) {
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 8) / 9f;
-        return new float[]{keyboardLeft() + dp(12)
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 8) / 9f;
+        return new float[]{keyboardLeft() + margin()
                 + index * (keyWidth + gap) + keyWidth / 2f, rowCenter(2)};
     }
 
     private float[] japaneseKeyCenter() {
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 4) / 8f;
-        return new float[]{keyboardLeft() + dp(12) + keyWidth + gap + keyWidth / 2f,
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 4) / 8f;
+        return new float[]{keyboardLeft() + margin() + keyWidth + gap + keyWidth / 2f,
                 rowCenter(3)};
     }
 
     private float[] qwertySpaceCenter() {
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 4) / 8f;
-        return new float[]{keyboardLeft() + dp(12)
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 4) / 8f;
+        return new float[]{keyboardLeft() + margin()
                 + 2 * (keyWidth + gap) + keyWidth * 2, rowCenter(3)};
     }
 
     private float[] japaneseSpaceCenter() {
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 4) / 5f;
-        return new float[]{keyboardLeft() + dp(12)
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 4) / 5f;
+        return new float[]{keyboardLeft() + margin()
                 + 4 * (keyWidth + gap) + keyWidth / 2f, rowCenter(1)};
     }
 
@@ -559,48 +775,56 @@ public final class KeyboardViewTouchTest {
     }
 
     private float[] japaneseKeyCenter(int row, int column) {
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 4) / 5f;
-        return new float[]{keyboardLeft() + dp(12)
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 4) / 5f;
+        return new float[]{keyboardLeft() + margin()
                 + column * (keyWidth + gap) + keyWidth / 2f, rowCenter(row)};
     }
 
-    private int flickTileColor(int row, int column, int tileIndex) {
-        float[] key = japaneseKeyCenter(row, column);
-        float tile = dp(48);
-        float x = Math.max(keyboardLeft() + tile * 1.5f,
-                Math.min(keyboardLeft() + keyboardWidth() - tile * 1.5f, key[0]));
-        float y = Math.max(tile * 1.5f,
-                Math.min(dp(view.getKeyboardHeightDp()) - tile * 1.5f,
-                        key[1]));
-        int[] xs = {0, -1, 0, 1, 0};
-        int[] ys = {0, 0, -1, 0, 1};
-        return colorAt(x + xs[tileIndex] * tile - dp(16),
-                y + ys[tileIndex] * tile - dp(16));
+    /** Hash of everything drawn inside a key of the Japanese panel. */
+    private int keyImage(int row, int column) {
+        float[] center = japaneseKeyCenter(row, column);
+        int width = (int) ((keyboardWidth() - 2 * margin() - gap() * 4) / 5f) - 2;
+        int height = (int) keyHeight() - 2;
+        int[] pixels = new int[width * height];
+        onMain(() -> {
+            Bitmap bitmap = Bitmap.createBitmap(
+                    view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+            view.draw(new Canvas(bitmap));
+            bitmap.getPixels(pixels, 0, width, (int) (center[0] - width / 2f),
+                    (int) (center[1] - height / 2f), width, height);
+            bitmap.recycle();
+        });
+        return Arrays.hashCode(pixels);
     }
 
     private float[] qwertyClipboardCenter() {
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 4) / 8f;
-        return new float[]{keyboardLeft() + dp(12) + keyWidth * 6.5f + gap * 3,
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 4) / 8f;
+        return new float[]{keyboardLeft() + margin() + keyWidth * 6.5f + gap * 3,
                 rowCenter(3)};
     }
 
     private float[] clipboardControlCenter(int index) {
-        float gap = dp(3);
-        float keyWidth = (keyboardWidth() - dp(24) - gap * 2) / 3f;
-        return new float[]{keyboardLeft() + dp(12)
+        float gap = gap();
+        float keyWidth = (keyboardWidth() - 2 * margin() - gap * 2) / 3f;
+        return new float[]{keyboardLeft() + margin()
                 + index * (keyWidth + gap) + keyWidth / 2f, rowCenter(0)};
     }
 
-    private float keyboardTop() { return dp(40) + dp(8); }
+    private float keyboardTop() {
+        return dp(KeyboardTheme.CANDIDATE_BAR_DP) + dp(KeyboardTheme.KEYS_TOP_PADDING_DP);
+    }
+    private float gap() { return dp(KeyboardSettings.DEFAULT_KEY_GAP_DP); }
+    private float margin() { return dp(KeyboardTheme.KEYS_SIDE_MARGIN_DP); }
 
     private float keyboardLeft() { return dp(view.getKeyboardLeftDp()); }
     private float keyboardWidth() { return dp(view.getKeyboardWidthDp()); }
     private float keyHeight() {
-        return (dp(view.getKeyboardHeightDp()) - dp(12) - keyboardTop() - dp(9)) / 4f;
+        return (dp(view.getKeyboardHeightDp()) - dp(KeyboardTheme.KEYS_BOTTOM_PADDING_DP)
+                - keyboardTop() - 3 * gap()) / 4f;
     }
-    private float keyPitch() { return keyHeight() + dp(3); }
+    private float keyPitch() { return keyHeight() + gap(); }
     private float rowCenter(int row) { return keyboardTop() + keyPitch() * row + keyHeight() / 2f; }
 
     private int pxToDp(int value) { return Math.round(value / density); }

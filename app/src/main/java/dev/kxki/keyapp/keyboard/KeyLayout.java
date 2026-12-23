@@ -68,6 +68,8 @@ public final class KeyLayout {
         public int visibleClipboardRows = ClipboardLogic.VISIBLE_ROWS;
         /** Label of the enter key; reflects the editor action (search, send...). */
         public String enterLabel = "";
+        /** Kana is being composed, so space converts and return confirms. */
+        public boolean composing;
         public float leftPx;
         public float topPx;
         public float widthPx;

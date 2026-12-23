@@ -14,6 +14,10 @@ public final class PrefsKeys {
     public static final String DOUBLE_SPACE_PERIOD = "double_space_period";
     public static final String SPLIT_MODE = "split_mode";
     public static final String SPLIT_GAP_PERCENT = "split_gap_percent";
+    public static final String THEME = "theme";
+    public static final String GLASS_TRANSPARENCY = "glass_transparency";
+    public static final String ENGLISH_SUGGESTIONS = "english_suggestions";
+    public static final String AUTO_CORRECT = "auto_correct";
     /** Language last chosen in a prose field; restored on the next one. */
     public static final String LAST_JAPANESE = "last_japanese";
 

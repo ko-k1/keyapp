@@ -4,18 +4,26 @@ Offline Android keyboard with raw US QWERTY and Japanese 12-key flick input.
 
 ## Features
 
-- English QWERTY raw input
+- English QWERTY with offline suggestions: completions, typo fixes and next
+  words, plus optional auto-correction (off by default, undone by backspace)
 - Japanese 12-key flick input with local Mozc kana-to-kanji conversion
-- Ranked compact/expanded candidate UI and local adaptive learning
+- Candidate strip that a swipe down (or its arrow) opens into a grid over the
+  keys, and local adaptive learning
 - Automatic private mode for sensitive fields plus a manual privacy toggle
 - Clipboard paste panel
-- Simple Apple-like rounded translucent visual
+- Glass look: one sheet that blurs the app behind it (Android 12 and later,
+  where the device allows blur; solid otherwise), light and dark themes,
+  adjustable transparency
 - Safe kana-only entry when Mozc assets are unavailable
 
 No network permission or runtime download is used. Mozc is pinned to
 `7f1973ba0ee6c94483253ecfa70ff33dd084d5c3`. On an x86_64 Linux builder,
 run `scripts/refresh-mozc-prebuilts.sh` to rebuild and verify `libmozc.so`
 and `mozc.data` before normal distribution builds.
+
+The English model `app/src/main/assets/english/en_US.model` is built by
+`scripts/build-english-model.py`; its header names the input files, their
+licenses and the file format.
 
 ## Build in Termux proot Ubuntu
 

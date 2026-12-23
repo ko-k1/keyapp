@@ -13,11 +13,10 @@ import java.util.Set;
  * Offline user dictionary backed by SharedPreferences.
  *
  * <p>Entries are stored as {@code reading\tword} strings. This stays local-only
- * (no network), works even when Mozc native assets are unavailable, and is
- * suppressed in private mode by the controller. The native Mozc
- * IMPORT_USER_DICTIONARY path is intentionally not used: upstream Mozc removed
- * it (reserved in current commands.proto), so a local supplement merged into
- * candidates is the future-proof route.
+ * (no network) and is suppressed in private mode. The words reach suggestions
+ * in two ways: the session layer imports them into Mozc, so they convert inside
+ * sentences, and the controller offers whole matches itself, which also works
+ * when Mozc is unavailable.
  */
 public final class UserDictionaryRepository {
     public static final String KEY_ENTRIES = "user_dict_entries";

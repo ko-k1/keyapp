@@ -46,6 +46,12 @@ public interface TextEngine extends AutoCloseable {
      */
     long resetComposition();
 
+    /**
+     * True when no edit is on its way to the editor, so the caller may edit it
+     * directly without overtaking an earlier key.
+     */
+    boolean isIdle();
+
     /** Current kana composition reading, or empty when not composing Japanese. */
     String composingReading();
 

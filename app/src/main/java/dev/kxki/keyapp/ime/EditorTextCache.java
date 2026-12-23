@@ -1,0 +1,131 @@
+package dev.kxki.keyapp.ime;
+
+import android.view.inputmethod.InputConnection;
+
+/**
+ * Local copy of the text before the cursor.
+ *
+ * <p>Asking the app for its text is a blocking round trip to another process.
+ * This copy follows the keyboard's own edits instead, so typing needs none;
+ * when the editor reports a cursor position those edits do not explain, the
+ * copy is dropped and read again the next time it is needed. Main thread only.
+ */
+public final class EditorTextCache {
+    /** Enough for sentence rules and two words of context. */
+    static final int CAPACITY = 128;
+    private static final int UNKNOWN = -1;
+
+    private final StringBuilder before = new StringBuilder();
+    private boolean valid;
+    /** Older text exists that did not fit. */
+    private boolean truncated;
+    /** The editor does not expose its text; do not keep asking. */
+    private boolean unsupported;
+    /** Cursor after our edits, and the one the editor confirmed last. */
+    private int expected = UNKNOWN;
+    private int reported = UNKNOWN;
+    private boolean selection;
+    /** Characters of our composing text in front of the cursor. */
+    private int composing;
+
+    /** A new editor with its initial selection. */
+    public void reset(int selectionStart, int selectionEnd) {
+        unsupported = false;
+        valid = false;
+        composing = 0;
+        expected = reported = selectionStart;
+        selection = selectionStart != selectionEnd;
+    }
+
+    /** Forgets the text after an edit this class was not told about. */
+    public void drop() {
+        valid = false;
+        expected = UNKNOWN;
+        composing = 0;
+    }
+
+    /** Up to {@link #CAPACITY} characters before the cursor; empty when unknown. */
+    public CharSequence before(InputConnection connection) {
+        if (valid || unsupported || connection == null) return valid ? before : "";
+        CharSequence text;
+        try {
+            text = connection.getTextBeforeCursor(CAPACITY, 0);
+        } catch (RuntimeException broken) {
+            text = null;
+        }
+        before.setLength(0);
+        if (text == null) {
+            unsupported = true;
+            return "";
+        }
+        before.append(text);
+        valid = true;
+        truncated = text.length() >= CAPACITY;
+        return before;
+    }
+
+    public boolean hasSelection() { return selection; }
+
+    /** We committed {@code text}, replacing composing text or a selection. */
+    public void inserted(CharSequence text) {
+        replaceComposing(text);
+        composing = 0;
+    }
+
+    /** We set composing text with the cursor {@code cursor} characters into it. */
+    public void composed(String text, int cursor) {
+        replaceComposing(text.substring(0, cursor));
+        composing = cursor;
+    }
+
+    /** The composing text became normal text where it is. */
+    public void finishedComposing() { composing = 0; }
+
+    private void replaceComposing(CharSequence text) {
+        if (composing > 0) deleted(composing);
+        before.append(text);
+        if (before.length() > CAPACITY) {
+            before.delete(0, before.length() - CAPACITY);
+            truncated = true;
+        }
+        if (expected != UNKNOWN) expected += text.length();
+        selection = false;
+    }
+
+    /** Deletes the selection, or the last visible character (all of an emoji). */
+    public void backspace(InputConnection connection) {
+        if (selection) {
+            connection.commitText("", 1);
+            inserted("");
+            return;
+        }
+        int length = InputConnectionOps.lastCharacterLength(before(connection));
+        connection.deleteSurroundingText(length, 0);
+        deleted(length);
+    }
+
+    /** We deleted {@code count} characters before the cursor. */
+    public void deleted(int count) {
+        before.setLength(Math.max(0, before.length() - count));
+        if (truncated && before.length() < CAPACITY / 2) valid = false;
+        if (expected != UNKNOWN) expected = Math.max(0, expected - count);
+    }
+
+    /**
+     * Takes a selection report from the editor. Reports arrive late and may
+     * still describe an earlier one of our edits, so any position between the
+     * last report and the expected one is ours.
+     *
+     * @return true when something else moved the cursor
+     */
+    public boolean onSelectionChanged(int start, int end) {
+        boolean ours = start == end && expected != UNKNOWN
+                && start >= Math.min(reported, expected) && start <= Math.max(reported, expected);
+        reported = start;
+        if (ours) return false;
+        selection = start != end;
+        expected = start;
+        valid = false;
+        return true;
+    }
+}

@@ -1,124 +1,203 @@
 package dev.kxki.keyapp.ime;
 
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
+import org.mozc.android.inputmethod.japanese.protobuf.ProtoConfig;
+import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.function.Supplier;
+
+import dev.kxki.keyapp.userdict.UserDictionaryEntry;
 
 /**
- * Owns Mozc session lifecycle and request plumbing.
+ * Owns the Mozc session, the engine settings and what the engine may remember.
  * Not thread-safe; call only from the controller's serial executor.
+ *
+ * <p>Mozc keeps one request for the whole process and takes it from
+ * {@code SET_REQUEST} only; a request attached to any other command is ignored.
+ * Phone-style suggestions and private mode both depend on it, so it is sent
+ * before every session and whenever private mode changes. If the engine refuses
+ * the private request there is no session at all: typing falls back to plain
+ * kana instead of being learned.
  */
 public final class SessionManager {
+    private static final String DICTIONARY_NAME = "KeyApp";
+    private static final String DICTIONARY_WORD_TYPE = "\u540d\u8a5e"; // noun
+    /** Emoji sets of every Unicode version the engine knows. */
+    private static final int ALL_EMOJI = 7;
+
     private final ImeTransport transport;
     private long sessionId;
+    private long revision;
+    private boolean privateMode;
+    private boolean configured;
+    /** Private flag of the request the engine accepted last; null before that. */
+    private Boolean acceptedPrivate;
+    private String importedWords;
+    private boolean hasUnsavedLearning;
 
     public SessionManager(ImeTransport transport) {
         this.transport = transport;
     }
 
-    public boolean open() {
-        return transport.open();
-    }
+    public boolean open() { return transport.open(); }
 
-    public boolean isAvailable() {
-        return transport.isAvailable();
-    }
+    public boolean isAvailable() { return transport.isAvailable(); }
 
-    public String error() {
-        return transport.error();
-    }
+    public String error() { return transport.error(); }
 
-    public boolean hasSession() {
-        return sessionId != 0;
-    }
+    /** A session exists and the engine still answers. */
+    public boolean isActive() { return sessionId != 0 && transport.isAvailable(); }
 
     /** Forgets the session id without telling Mozc (used after failed commands). */
-    public void invalidate() {
-        sessionId = 0;
-    }
+    public void invalidate() { sessionId = 0; }
 
     public void deleteSession() {
-        if (sessionId != 0 && transport.isAvailable()) {
+        if (isActive()) {
             evaluate(ProtoCommands.Input.newBuilder()
                     .setType(ProtoCommands.Input.CommandType.DELETE_SESSION)
-                    .setId(sessionId)
-                    .build());
+                    .setId(sessionId));
         }
         sessionId = 0;
     }
 
-    public boolean ensureSession(long revision, boolean privateMode) {
-        if (sessionId != 0 && transport.isAvailable()) return true;
-        if (!transport.open()) {
-            sessionId = 0;
-            return false;
-        }
-        ProtoCommands.Input input = ProtoCommands.Input.newBuilder()
-                .setType(ProtoCommands.Input.CommandType.CREATE_SESSION)
-                .setRequest(request(privateMode))
-                .setCapability(capability())
-                .setContext(context(revision))
-                .build();
-        ProtoCommands.Command created = evaluate(input);
-        if (created == null || !created.hasOutput()
-                || created.getOutput().getErrorCode() != ProtoCommands.Output.ErrorCode.SESSION_SUCCESS
-                || created.getOutput().getId() == 0) {
-            sessionId = 0;
-            return false;
-        }
+    /**
+     * Makes sure a session exists. A new one starts with an empty composition;
+     * callers that held text must restore it with {@link #replaceReading}.
+     *
+     * @param revision names the typing session; Mozc forgets its context when it changes
+     * @param words    the user's dictionary; withheld from the engine in private mode
+     */
+    public boolean ensureSession(long revision, boolean privateMode,
+            Supplier<List<UserDictionaryEntry>> words) {
+        this.revision = revision;
+        if (isActive()) return true;
+        sessionId = 0;
+        if (!transport.open()) return false;
+        configure();
+        if (!applyPrivacy(privateMode, words.get())) return false;
+        ProtoCommands.Command created = evaluate(input(ProtoCommands.Input.CommandType.CREATE_SESSION));
+        if (!succeeded(created) || created.getOutput().getId() == 0) return false;
         sessionId = created.getOutput().getId();
-        // TURN_ON_IME must succeed before the session is considered active.
-        // A new session starts with an empty composition; callers that held
-        // composition state must restore it explicitly (see controller).
-        ProtoCommands.Command turnedOn = sendCommand(ProtoCommands.SessionCommand.newBuilder()
+        ProtoCommands.Command turnedOn = send(ProtoCommands.SessionCommand.newBuilder()
                 .setType(ProtoCommands.SessionCommand.CommandType.TURN_ON_IME)
-                .setCompositionMode(ProtoCommands.CompositionMode.HIRAGANA)
-                .build(), revision, privateMode);
-        if (turnedOn == null || !turnedOn.hasOutput()
-                || turnedOn.getOutput().getErrorCode()
-                        != ProtoCommands.Output.ErrorCode.SESSION_SUCCESS) {
-            sessionId = 0;
-            return false;
+                .setCompositionMode(ProtoCommands.CompositionMode.HIRAGANA));
+        if (!succeeded(turnedOn)) sessionId = 0;
+        return isActive();
+    }
+
+    /**
+     * Switches learning, history and the user's words on or off.
+     *
+     * @return false when private mode was wanted but the engine did not confirm it
+     */
+    public boolean applyPrivacy(boolean isPrivate, List<UserDictionaryEntry> words) {
+        privateMode = isPrivate;
+        if (acceptedPrivate == null || acceptedPrivate != isPrivate) {
+            boolean accepted = succeeded(evaluate(ProtoCommands.Input.newBuilder()
+                    .setType(ProtoCommands.Input.CommandType.SET_REQUEST)
+                    .setRequest(request(isPrivate))));
+            acceptedPrivate = accepted ? isPrivate : null;
         }
-        return transport.isAvailable();
+        importWords(isPrivate ? Collections.emptyList() : words);
+        return !isPrivate || acceptedPrivate != null;
     }
 
-    public ProtoCommands.Command evaluate(ProtoCommands.Input input) {
-        return transport.evaluate(ProtoCommands.Command.newBuilder().setInput(input).build());
+    /**
+     * Writes what Mozc learned to disk. Without this its prediction history
+     * lives in memory only, and Android kills keyboards without warning.
+     */
+    public void saveLearning() {
+        if (!hasUnsavedLearning || !transport.isAvailable()) return;
+        hasUnsavedLearning = false;
+        evaluate(ProtoCommands.Input.newBuilder()
+                .setType(ProtoCommands.Input.CommandType.SYNC_DATA));
     }
 
-    public ProtoCommands.Command sendKey(
-            ProtoCommands.KeyEvent key, long revision, boolean privateMode) {
-        return evaluate(sessionInput(ProtoCommands.Input.CommandType.SEND_KEY, revision, privateMode)
-                .setKey(key)
-                .build());
+    // ---------------------------------------------------------------- commands
+
+    public ProtoCommands.Command insert(String kana) {
+        return sendKey(ProtoCommands.KeyEvent.newBuilder()
+                .setKeyString(kana)
+                .setInputStyle(ProtoCommands.KeyEvent.InputStyle.AS_IS)
+                .setMode(ProtoCommands.CompositionMode.HIRAGANA)
+                .setActivated(true));
     }
 
-    public ProtoCommands.Command sendCommand(
-            ProtoCommands.SessionCommand command, long revision, boolean privateMode) {
-        return evaluate(sessionInput(ProtoCommands.Input.CommandType.SEND_COMMAND, revision, privateMode)
-                .setCommand(command)
-                .build());
+    public ProtoCommands.Command press(ProtoCommands.KeyEvent.SpecialKey key) {
+        return sendKey(ProtoCommands.KeyEvent.newBuilder().setSpecialKey(key));
     }
 
-    public ProtoCommands.Command updateRequest(long revision, boolean privateMode) {
-        return evaluate(sessionInput(
-                ProtoCommands.Input.CommandType.SET_REQUEST, revision, privateMode).build());
+    /** Replaces the whole composition; Mozc's cursor ends up behind it. */
+    public ProtoCommands.Command replaceReading(String reading) {
+        return send(ProtoCommands.SessionCommand.newBuilder()
+                .setType(ProtoCommands.SessionCommand.CommandType.UPDATE_COMPOSITION)
+                .addCompositionEvents(ProtoCommands.SessionCommand.CompositionEvent.newBuilder()
+                        .setCompositionString(reading)
+                        .setProbability(1)));
     }
 
-    public ProtoCommands.Command moveMozcCursor(int position, long revision, boolean privateMode) {
-        return sendCommand(ProtoCommands.SessionCommand.newBuilder()
+    public ProtoCommands.Command moveCursor(int visiblePosition) {
+        return send(ProtoCommands.SessionCommand.newBuilder()
                 .setType(ProtoCommands.SessionCommand.CommandType.MOVE_CURSOR)
-                .setCursorPosition(position)
-                .build(), revision, privateMode);
+                .setCursorPosition(visiblePosition));
     }
 
-    private ProtoCommands.Input.Builder sessionInput(
-            ProtoCommands.Input.CommandType type, long revision, boolean privateMode) {
-        return ProtoCommands.Input.newBuilder()
-                .setType(type)
-                .setId(sessionId)
-                .setRequest(request(privateMode))
-                .setContext(context(revision))
-                .setCapability(capability());
+    public ProtoCommands.Command submitCandidate(int candidateId) {
+        return send(ProtoCommands.SessionCommand.newBuilder()
+                .setType(ProtoCommands.SessionCommand.CommandType.SUBMIT_CANDIDATE)
+                .setId(candidateId));
+    }
+
+    public ProtoCommands.Command send(ProtoCommands.SessionCommand.CommandType type) {
+        return send(ProtoCommands.SessionCommand.newBuilder().setType(type));
+    }
+
+    public static boolean succeeded(ProtoCommands.Command command) {
+        return command != null && command.hasOutput() && command.getOutput().getErrorCode()
+                == ProtoCommands.Output.ErrorCode.SESSION_SUCCESS;
+    }
+
+    // ------------------------------------------------------------------ set-up
+
+    /** Phone behavior instead of the desktop defaults; one attempt per engine. */
+    private void configure() {
+        if (configured) return;
+        configured = true;
+        ProtoCommands.Command current = evaluate(ProtoCommands.Input.newBuilder()
+                .setType(ProtoCommands.Input.CommandType.GET_CONFIG));
+        if (!succeeded(current)) return;
+        ProtoConfig.Config before = current.getOutput().getConfig();
+        ProtoConfig.Config after = before.toBuilder()
+                .setSessionKeymap(ProtoConfig.Config.SessionKeymap.MOBILE)
+                // "かつこう" also finds 学校: dakuten and small kana are optional.
+                .setUseKanaModifierInsensitiveConversion(true)
+                .setUseEmojiConversion(true)
+                .build();
+        if (after.equals(before)) return;
+        evaluate(ProtoCommands.Input.newBuilder()
+                .setType(ProtoCommands.Input.CommandType.SET_CONFIG)
+                .setConfig(after));
+    }
+
+    /**
+     * Gives Mozc the user's words so they also convert inside sentences. Best
+     * effort: whole-word matches are offered by the controller either way.
+     * Mozc stores them, so the first import of a process replaces old ones.
+     */
+    private void importWords(List<UserDictionaryEntry> words) {
+        StringBuilder data = new StringBuilder();
+        for (UserDictionaryEntry entry : words) {
+            data.append(entry.reading).append('\t').append(entry.word)
+                    .append('\t').append(DICTIONARY_WORD_TYPE).append("\t\n");
+        }
+        if (data.toString().equals(importedWords)) return;
+        boolean imported = succeeded(evaluate(ProtoCommands.Input.newBuilder()
+                .setType(ProtoCommands.Input.CommandType.IMPORT_USER_DICTIONARY)
+                .setUserDictionaryImportData(ProtoUserDictionaryStorage.UserDictionaryImportData
+                        .newBuilder().setDictionaryName(DICTIONARY_NAME).setData(data.toString()))));
+        importedWords = imported ? data.toString() : null;
     }
 
     private static ProtoCommands.Request request(boolean privateMode) {
@@ -126,6 +205,9 @@ public final class SessionManager {
                 .setZeroQuerySuggestion(true)
                 .setMixedConversion(true)
                 .setKanaModifierInsensitiveConversion(true)
+                // Offers the start of a long sentence too, to be picked piece by piece.
+                .setAutoPartialSuggestion(true)
+                .setEmojiRewriterCapability(ALL_EMOJI)
                 .setCandidatePageSize(9)
                 .setCandidatesSizeLimit(100)
                 .setFillIncognitoCandidateWords(privateMode)
@@ -133,16 +215,35 @@ public final class SessionManager {
                 .build();
     }
 
-    private static ProtoCommands.Capability capability() {
-        return ProtoCommands.Capability.newBuilder()
-                .setTextDeletion(ProtoCommands.Capability.TextDeletionCapabilityType.DELETE_PRECEDING_TEXT)
-                .build();
+    // --------------------------------------------------------------- transport
+
+    private ProtoCommands.Command sendKey(ProtoCommands.KeyEvent.Builder key) {
+        return evaluate(input(ProtoCommands.Input.CommandType.SEND_KEY).setKey(key));
     }
 
-    private static ProtoCommands.Context context(long revision) {
-        return ProtoCommands.Context.newBuilder()
-                .setInputFieldType(ProtoCommands.Context.InputFieldType.NORMAL)
-                .setRevision((int) revision)
-                .build();
+    private ProtoCommands.Command send(ProtoCommands.SessionCommand.Builder command) {
+        return evaluate(input(ProtoCommands.Input.CommandType.SEND_COMMAND).setCommand(command));
+    }
+
+    private ProtoCommands.Command evaluate(ProtoCommands.Input.Builder input) {
+        ProtoCommands.Command result = transport.evaluate(
+                ProtoCommands.Command.newBuilder().setInput(input).build());
+        if (!privateMode && result != null && result.getOutput().hasResult()) {
+            hasUnsavedLearning = true;
+        }
+        return result;
+    }
+
+    private ProtoCommands.Input.Builder input(ProtoCommands.Input.CommandType type) {
+        ProtoCommands.Input.Builder input = ProtoCommands.Input.newBuilder()
+                .setType(type)
+                .setRequest(request(privateMode))
+                .setContext(ProtoCommands.Context.newBuilder()
+                        .setInputFieldType(ProtoCommands.Context.InputFieldType.NORMAL)
+                        .setRevision((int) revision))
+                .setCapability(ProtoCommands.Capability.newBuilder().setTextDeletion(
+                        ProtoCommands.Capability.TextDeletionCapabilityType.DELETE_PRECEDING_TEXT));
+        if (sessionId != 0) input.setId(sessionId);
+        return input;
     }
 }

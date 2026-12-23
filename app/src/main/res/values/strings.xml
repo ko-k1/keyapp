@@ -17,7 +17,7 @@
     <string name="clear">Clear</string>
     <string name="close">Close</string>
     <string name="clear_learning_title">Clear local learning?</string>
-    <string name="clear_learning_message">This removes Mozc history and predictions stored only on this device.</string>
+    <string name="clear_learning_message">This removes the Japanese conversion history and the English words learned from your typing. Both are stored only on this device.</string>
     <string name="learning_cleared">Local learning cleared</string>
     <string name="mozc_unavailable">Mozc is unavailable</string>
     <string name="notices_unavailable">Notices are unavailable</string>
@@ -30,6 +30,8 @@
     <string name="section_appearance">Appearance and feel</string>
     <string name="section_dictionary">Dictionary</string>
     <string name="section_maintenance">Maintenance</string>
+    <string name="english_suggestions">Word suggestions</string>
+    <string name="auto_correct">Correct typos with space</string>
     <string name="auto_caps">Auto-capitalize after . ? !</string>
     <string name="double_space_period">Double-space inserts period</string>
     <string name="open_user_dictionary">User dictionary</string>
@@ -60,6 +62,12 @@
     <string name="keyboard_content_description">KeyApp keyboard. Candidates above, keys below.</string>
     <string name="kana_only_notice">Kana only · Mozc unavailable</string>
     <string name="word_exists">Already registered</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="glass_transparency">Glass transparency: %1$d%%</string>
+    <string name="glass_unavailable">This device is not blurring behind windows right now, so the keyboard stays solid. Power saving and some device settings turn blur off.</string>
     <string name="section_layout">Layout</string>
     <string name="split_keyboard">Split keyboard</string>
     <string name="split_off">Off</string>

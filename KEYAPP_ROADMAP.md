@@ -66,7 +66,7 @@ No P0 issue is confirmed by this static review.
 ### KAI-04 — Verify learning-clear behavior against live Mozc state
 
 - **Priority:** P2
-- **Status:** Investigate (unchanged: needs live-Mozc clear-while-active test; failure surfacing kept honest in settings UI)
+- **Status:** Verified on the live library (2026-12-23: the clear commands were sent while the shipped controller was composing; all three succeeded, typing went on and committed, and the learned phrase was gone afterwards). The settings button now also clears learned English words. Not yet repeated through the installed app.
 - **Area:** `MozcEngine.clearLearning()`, `SettingsActivity.java`, JNI lifecycle
 - **Observation:** The settings action calls a static helper that constructs a new `MozcEngine` and invokes global clear-history/prediction/sync commands. The JNI wrapper uses a static lock, while engine initialization state is instance-local.
 - **Risk:** Whether a second engine initialization and global clear commands interact safely with an active IME session depends on Mozc's native lifecycle and data persistence behavior; source inspection alone cannot establish a defect.
@@ -113,7 +113,7 @@ No P0 issue is confirmed by this static review.
 ### KAI-08 — Establish candidate-quality baselines before custom ranking
 
 - **Priority:** P2
-- **Status:** In progress (2026-10-12: fixed merge-order corpus in `CandidateBaselineTest`; live Mozc top-1/top-5 measurement still required; no reranker added per non-goals)
+- **Status:** Baseline measured on the live library (2026-12-23, see KAI-12); no reranker added per non-goals. The corpus and its runner are not in the repository yet.
 - **Area:** `ime/CandidateReader.java`, `JapaneseImeController.displayedCandidates()`, user dictionary
 - **Observation:** Mozc candidate order is preserved, while local user-dictionary matches are merged ahead of Mozc candidates. The current merge does not appear to use a measured per-user selection-frequency ranking.
 - **Risk:** Adding a custom ranker before measuring the baseline could degrade Mozc's ranking and make results less predictable.
@@ -164,6 +164,23 @@ No P0 issue is confirmed by this static review.
   - Double-tap shift caps lock (documented, never implemented); inert filler keys highlighted and vibrated; keys were rebuilt on every touch event and frame.
   - `gradle.properties` hardcoded a local aapt2 path, which breaks CI and every other machine; `build-termux-proot.sh` now detects a native aapt2 on aarch64.
 
+### KAI-12 — 2026-12-23 glass UI, English suggestions, engine set-up (record of changed behavior)
+
+- **Status:** Implemented; 197 unit tests, 30 of the 31 instrumentation tests (touch and editor, run on the phone's framework without installing) and end-to-end runs against the real Mozc library pass. The IME window itself (blur, navigation bar, corners) has not been looked at on a device: see `docs/device-checklist.md`.
+- **Privacy defect fixed:** Mozc takes its request only from `SET_REQUEST`; the flag attached to other commands was ignored. A field that *started* private was therefore not incognito, and its text could be suggested in normal fields later; after switching private mode on once, normal fields stopped learning. The request is now sent before every session and on every change, and without confirmation there is no session (plain kana instead).
+- **Japanese quality** (177 words, 28 sentences, fixed corpus; before → after): first candidate right 92.1 → 94.9 %, in the first three 96.6 → 99.4 %; typed without dakuten, first 2 → 67 %, in the first five 3 → 89 %; long sentences that can be picked piece by piece 21 → 28 of 28. Done with Mozc's own phone settings, no custom ranking. User words are imported, so they also convert inside sentences.
+- **English:** new offline model (2.4 MB, `scripts/build-english-model.py`) for completions, typo fixes and next words. Held-out text: next word among the three shown 43.8 %, keystrokes saved 57.6 %. Auto-correction is off by default. Learned words stay in `files/english-learned.tsv` and are neither written nor shown in private mode.
+- **Performance:** letters on Latin panels are typed on the main thread without the engine and without asking the app for its text (0 blocking calls in 544 keys, p95 0.9 ms). Drawing a frame costs about 35 % less on QWERTY and 65–75 % less on the kana panel, with about 90 bytes allocated instead of 1.2–3.4 KB.
+- **UI:** one glass sheet as the window background with system blur (solid without it), light/dark/system theme, transparency slider; text contrast over any backdrop is enforced by `GlassPaletteTest`. Three equal English slots; the kana strip expands into a grid that continues where the strip ends. Space and return on the kana panel say what they do.
+- **Other defects fixed:** backspace deleted the character before a selection instead of the selection, and could cut an emoji in half; Enter on a composition threw away the suggestions for the next word; key spacing above 6 dp left strips between keys that ignored touches.
+
+### KAI-13 — 2026-12-23 candidate list opens with a swipe (record of changed behavior)
+
+- **Status:** Implemented; unit, touch (34) and editor (4) tests pass, and the movement was rendered on the phone's GPU outside the app. Not yet tried by hand: see `docs/device-checklist.md`.
+- **Gesture:** swiping the candidate strip down pulls the list out under the finger; distance or speed decides where it springs on release. Swiping up on the strip closes it, as does swiping up on a list too short to scroll. Latin panels never have more than the three words shown, so there the words only give a little and a tap that slips still counts.
+- **Structure:** `ListExpansion` (state, pure) on `Spring` (pure, same motion at any refresh rate), `CandidateList` (grid over the keys, split from `CandidateBar`), `RecedingKeys` (keys fading behind the list; blurred on Android 12 and later). A list whose words were replaced folds away with its old words.
+- **Performance:** animations ran at half the refresh rate, because each frame posted a callback that only then invalidated; they now run at the full rate. A frame while pulling takes 4.0 ms (p95 7.7 ms) until the GPU is done, about the same as with the list at rest; the budget at 90 Hz is 11.1 ms. The blur by the system behind the window comes on top and is not included.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline
@@ -205,7 +222,7 @@ No P0 issue is confirmed by this static review.
 
 ### Phase 4 — Conversion quality and release engineering
 
-- [ ] Resolve KAI-04 learning-clear lifecycle behavior.
+- [x] Resolve KAI-04 learning-clear lifecycle behavior.
 - [ ] Complete KAI-08 candidate-quality baseline.
 - [ ] Decide whether custom ranking has enough evidence to justify implementation.
 - [ ] Complete KAI-09 build/release checks.

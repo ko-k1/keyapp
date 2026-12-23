@@ -31,11 +31,6 @@ public final class KeySpec {
         return new KeySpec(label, value, weight, 1, false);
     }
 
-    /** Visible but inert key (no value): keeps the grid even without a dead action. */
-    public static KeySpec blank() {
-        return new KeySpec("", "", 1f, 1, false);
-    }
-
     public static KeySpec spacer() {
         return new KeySpec("", "", 1f, 1, true);
     }

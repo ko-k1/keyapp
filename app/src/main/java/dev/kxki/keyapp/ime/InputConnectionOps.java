@@ -140,6 +140,21 @@ public final class InputConnectionOps {
         return text.length() == 0 ? 0 : vertical;
     }
 
+    /**
+     * UTF-16 length of the last visible character in {@code before}, so that
+     * backspace removes a whole emoji instead of half of a surrogate pair.
+     * 1 when the text is empty or unknown.
+     */
+    public static int lastCharacterLength(CharSequence before) {
+        int end = before.length();
+        if (end < 2 || before.charAt(end - 1) < 0x300) return 1; // no combining marks below
+        BreakIterator iterator = BreakIterator.getCharacterInstance();
+        iterator.setText(before.toString());
+        iterator.last();
+        int start = iterator.previous();
+        return start == BreakIterator.DONE ? 1 : end - start;
+    }
+
     static int graphemeCount(CharSequence text) {
         if (text.length() == 0) return 0;
         BreakIterator iterator = BreakIterator.getCharacterInstance();

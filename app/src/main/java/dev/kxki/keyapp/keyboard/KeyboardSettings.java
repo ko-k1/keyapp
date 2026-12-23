@@ -6,8 +6,8 @@ package dev.kxki.keyapp.keyboard;
  * consumes this value, so persistence never depends on the view class.
  */
 public final class KeyboardSettings {
-    public static final int DEFAULT_KEY_GAP_DP = 3;
-    public static final int DEFAULT_KEY_RADIUS_DP = 4;
+    public static final int DEFAULT_KEY_GAP_DP = 5;
+    public static final int DEFAULT_KEY_RADIUS_DP = 9;
     public static final int MAX_KEY_GAP_DP = 12;
     public static final int MAX_KEY_RADIUS_DP = 24;
 
@@ -33,5 +33,19 @@ public final class KeyboardSettings {
     public static KeyboardSettings defaults() {
         return new KeyboardSettings(DEFAULT_KEY_GAP_DP, DEFAULT_KEY_RADIUS_DP, true, true, true,
                 SplitMode.OFF, SplitMode.DEFAULT_GAP_PERCENT);
+    }
+
+    @Override public boolean equals(Object other) {
+        if (!(other instanceof KeyboardSettings)) return false;
+        KeyboardSettings that = (KeyboardSettings) other;
+        return keyGapDp == that.keyGapDp && keyRadiusDp == that.keyRadiusDp
+                && flickPreview == that.flickPreview && keyFade == that.keyFade
+                && haptics == that.haptics && splitMode == that.splitMode
+                && splitGapPercent == that.splitGapPercent;
+    }
+
+    @Override public int hashCode() {
+        return java.util.Objects.hash(keyGapDp, keyRadiusDp, flickPreview, keyFade, haptics,
+                splitMode, splitGapPercent);
     }
 }

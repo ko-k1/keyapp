@@ -5,17 +5,9 @@ import static org.junit.Assert.assertEquals;
 import org.junit.Test;
 
 public final class KeyboardThemeTest {
-    @Test public void blendEndpoints() {
-        assertEquals(KeyboardTheme.PRESSED_LABEL,
-                KeyboardTheme.blend(KeyboardTheme.PRESSED_LABEL, KeyboardTheme.KEY_LABEL, 0f));
-        assertEquals(KeyboardTheme.KEY_LABEL,
-                KeyboardTheme.blend(KeyboardTheme.PRESSED_LABEL, KeyboardTheme.KEY_LABEL, 1f));
-    }
-
-    @Test public void fadeAlphaDecays() {
-        int start = KeyboardTheme.fadeAlpha(0f);
-        int end = KeyboardTheme.fadeAlpha(1f);
-        assertEquals(0, end);
-        assertEquals(0xff, start);
+    @Test public void fadeAlphaDecaysFromTheColorsOwnAlpha() {
+        assertEquals(0x80, KeyboardTheme.fadeAlpha(0x80ffffff, 0f));
+        assertEquals(0x40, KeyboardTheme.fadeAlpha(0x80ffffff, 0.5f));
+        assertEquals(0, KeyboardTheme.fadeAlpha(0x80ffffff, 1f));
     }
 }

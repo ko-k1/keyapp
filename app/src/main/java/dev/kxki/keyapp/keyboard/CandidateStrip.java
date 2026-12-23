@@ -5,8 +5,8 @@ import dev.kxki.keyapp.ime.ImeCandidate;
 import java.util.List;
 
 /**
- * Pure candidate-strip math: content equality, focus tracking and horizontal
- * scroll settlement, kept free of Android types so it is unit-testable.
+ * Pure candidate-list helpers: content equality, focus tracking and scrolling
+ * an item into view, kept free of Android types so they are unit-testable.
  */
 public final class CandidateStrip {
     private CandidateStrip() {}
@@ -24,9 +24,8 @@ public final class CandidateStrip {
     }
 
     public static int focusedId(List<ImeCandidate> source) {
-        if (source == null) return Integer.MIN_VALUE;
-        for (ImeCandidate item : source) if (item.focused) return item.id;
-        return Integer.MIN_VALUE;
+        int index = focusedIndex(source);
+        return index < 0 ? Integer.MIN_VALUE : source.get(index).id;
     }
 
     public static int focusedIndex(List<ImeCandidate> source) {
@@ -36,40 +35,15 @@ public final class CandidateStrip {
     }
 
     /**
-     * Settles the strip scroll so the focused chip is visible.
+     * Smallest scroll change that shows the item [start, end] in a viewport.
      *
-     * @param widths chip widths in px, parallel to {@code items}
-     * @param gapPx space between chips in px
-     * @param availableWidthPx visible strip width in px
-     * @param currentScroll current scroll in px
-     * @param revealFocused whether to bring the focused chip into view
-     * @return settled scroll in px, clamped to [0, maxScroll]
+     * @return the scroll position, within [0, maxScroll]
      */
-    public static float settleScroll(List<ImeCandidate> items, float[] widths, float gapPx,
-            float availableWidthPx, float currentScroll, boolean revealFocused) {
-        if (items == null || items.isEmpty() || widths == null
-                || widths.length < items.size() || availableWidthPx <= 0) {
-            return 0f;
-        }
-        float maxScroll = maxScroll(widths, items.size(), gapPx, availableWidthPx);
-        float settled = Math.max(0f, Math.min(currentScroll, maxScroll));
-        int focused = revealFocused ? focusedIndex(items) : -1;
-        if (focused >= 0) {
-            float focusedLeft = 0f;
-            for (int i = 0; i < focused; i++) focusedLeft += widths[i] + gapPx;
-            float focusedRight = focusedLeft + widths[focused];
-            if (focusedLeft < settled) settled = focusedLeft;
-            else if (focusedRight > settled + availableWidthPx) {
-                settled = focusedRight - availableWidthPx;
-            }
-        }
-        return Math.max(0f, Math.min(settled, maxScroll));
-    }
-
-    public static float maxScroll(float[] widths, int count, float gapPx, float availableWidthPx) {
-        if (widths == null || count <= 0 || availableWidthPx <= 0) return 0f;
-        float content = -gapPx;
-        for (int i = 0; i < count && i < widths.length; i++) content += widths[i] + gapPx;
-        return Math.max(0f, Math.max(0f, content) - availableWidthPx);
+    public static float reveal(
+            float scroll, float viewport, float start, float end, float maxScroll) {
+        float settled = scroll;
+        if (end > settled + viewport) settled = end - viewport;
+        if (start < settled) settled = start;
+        return KeyboardGeometry.clamp(settled, 0f, Math.max(0f, maxScroll));
     }
 }

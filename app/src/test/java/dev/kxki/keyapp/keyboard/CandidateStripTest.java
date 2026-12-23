@@ -43,22 +43,21 @@ public final class CandidateStripTest {
         assertEquals(Integer.MIN_VALUE, CandidateStrip.focusedId(items(false, false)));
     }
 
-    @Test public void settleRevealsFocusedChip() {
-        List<ImeCandidate> list = items(false, false, true);
-        float[] widths = {100f, 100f, 100f};
-        // Available 150px: chips 0-1 visible at scroll 0; focused chip 2 must scroll in.
-        float settled = CandidateStrip.settleScroll(list, widths, 4f, 150f, 0f, true);
-        assertTrue(settled > 0f);
-        assertTrue(settled <= CandidateStrip.maxScroll(widths, 3, 4f, 150f) + 0.001f);
+    @Test public void revealScrollsJustFarEnough() {
+        // Viewport 150: an item at 208..308 needs its right edge in view.
+        assertEquals(158f, CandidateStrip.reveal(0f, 150f, 208f, 308f, 158f), 0f);
+        assertEquals(104f, CandidateStrip.reveal(158f, 150f, 104f, 204f, 158f), 0f);
     }
 
-    @Test public void settleKeepsManualScrollWhenNotRevealing() {
-        List<ImeCandidate> list = items(true, false, false);
-        float[] widths = {100f, 100f, 100f};
-        assertEquals(120f, CandidateStrip.settleScroll(list, widths, 4f, 150f, 120f, false), 0f);
+    @Test public void revealLeavesVisibleItemsAlone() {
+        assertEquals(20f, CandidateStrip.reveal(20f, 150f, 30f, 130f, 158f), 0f);
     }
 
-    @Test public void emptyStripHasNoScroll() {
-        assertEquals(0f, CandidateStrip.maxScroll(new float[0], 0, 4f, 150f), 0f);
+    @Test public void revealPrefersTheStartOfAnItemWiderThanTheStrip() {
+        assertEquals(200f, CandidateStrip.reveal(0f, 150f, 200f, 500f, 400f), 0f);
+    }
+
+    @Test public void revealStaysInRange() {
+        assertEquals(0f, CandidateStrip.reveal(40f, 150f, 0f, 60f, 0f), 0f);
     }
 }

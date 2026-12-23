@@ -28,6 +28,16 @@ Record one row per device before judging typing quality or latency.
 - [ ] Tap elsewhere in the text while composing kana: the text stays where it was and the next kana starts a new composition.
 - [ ] Expanded candidate list (⌄) covers only the keys and closes after choosing; works in landscape.
 - [ ] Hold backspace, slide away while it repeats, release: no extra or range delete.
+- [ ] Glass: the app shows blurred through the whole sheet including the navigation bar, top corners are round without a square behind them, navigation buttons stay visible in light and dark.
+- [ ] Battery saver (or "Allow window-level blurs" off in developer options) turns the sheet solid at once; back on, glass returns.
+- [ ] Theme setting and system dark mode switch the open keyboard; transparency slider at 0 and 100 stays readable over a white and a black app.
+- [ ] English: three suggestions follow typing; choosing one adds a space, a period after it removes the space; no suggestions in password, email and URL fields.
+- [ ] Auto-correct on: `teh` + space gives `the`, backspace restores `teh`, and it is not corrected again.
+- [ ] Text typed in private mode is never suggested later, in Japanese and in English; "Clear learned history" forgets both.
+- [ ] Select text and press backspace: the selection goes. Backspace after a family or flag emoji removes it in one press.
+- [ ] Kana panel with many candidates: swipe the strip down; the list follows the finger, springs open or shut on release, and can be caught on the way. Swipe up on the strip (or the arrow) closes it. Sideways still scrolls the strip.
+- [ ] While the list moves nothing stutters (check at the highest refresh rate); choosing a word folds it away and the keys accept the next touch at once.
+- [ ] "Remove animations" in accessibility settings: the list opens and closes at once.
 
 ## Metrics baseline (fill before any optimization)
 

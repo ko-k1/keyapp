@@ -1,12 +1,14 @@
 package dev.kxki.keyapp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCandidateWindow;
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
 
+import dev.kxki.keyapp.ime.ImeCandidate;
 import dev.kxki.keyapp.ime.ImeListener;
 import dev.kxki.keyapp.ime.ImeState;
 import dev.kxki.keyapp.ime.ImeTransport;
@@ -14,6 +16,7 @@ import dev.kxki.keyapp.kana.KanaTable;
 import dev.kxki.keyapp.keyboard.DeleteRange;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 public final class JapaneseImeControllerTest {
@@ -229,6 +232,68 @@ public final class JapaneseImeControllerTest {
                 transport.last(ProtoCommands.Input.CommandType.SEND_COMMAND).getCommand().getType());
     }
 
+    @Test public void enterKeepsSuggestionsForTheNextWord() {
+        FakeTransport transport = new FakeTransport();
+        transport.suggestAfterSubmit = true;
+        RecordingListener listener = new RecordingListener();
+        JapaneseImeController controller =
+                new JapaneseImeController(transport, listener, Runnable::run, Runnable::run);
+
+        controller.begin(false);
+        controller.setJapanese(true);
+        controller.kana("か");
+        controller.enter();
+        assertEquals("か", listener.committed);
+        assertEquals("が", listener.state.candidates.get(0).value);
+
+        controller.enter();
+        assertTrue(listener.editorAction);
+        assertTrue(listener.state.candidates.isEmpty());
+    }
+
+    @Test public void aUserWordThatTheEngineOffersTooIsListedOnceWithTheEnginesId() {
+        List<ImeCandidate> user = Arrays.asList(
+                new ImeCandidate(-1, "火", "辞書", false), new ImeCandidate(-2, "佳", "辞書", false));
+        List<ImeCandidate> engine = Arrays.asList(
+                new ImeCandidate(43, "蚊", "", false), new ImeCandidate(42, "火", "", true));
+        List<ImeCandidate> merged = JapaneseImeController.merge(user, engine);
+        assertEquals(3, merged.size());
+        assertEquals(42, merged.get(0).id);
+        assertTrue(merged.get(0).focused);
+        assertEquals("辞書", merged.get(0).label);
+        assertEquals(-2, merged.get(1).id);
+        assertEquals(43, merged.get(2).id);
+    }
+
+    @Test public void isIdleOnlyWhenEveryEditArrived() {
+        List<Runnable> engine = new ArrayList<>();
+        List<Runnable> main = new ArrayList<>();
+        JapaneseImeController controller = new JapaneseImeController(
+                new FakeTransport(), new RecordingListener(), engine::add, main::add);
+        controller.begin(false);
+        assertTrue("loading the engine must not hold up English", controller.isIdle());
+        controller.setJapanese(true);
+        controller.kana("か");
+        controller.setJapanese(false);
+        assertFalse(controller.isIdle());
+        while (!engine.isEmpty()) engine.remove(0).run();
+        assertFalse(controller.isIdle());
+        while (!main.isEmpty()) main.remove(0).run();
+        assertTrue(controller.isIdle());
+    }
+
+    @Test public void aKeyTypedForAnEarlierEditorNeverReachesTheNext() {
+        List<Runnable> engine = new ArrayList<>();
+        RecordingListener listener = new RecordingListener();
+        JapaneseImeController controller = new JapaneseImeController(
+                new FakeTransport(), listener, engine::add, Runnable::run);
+        controller.begin(false);
+        controller.rawText("secret");
+        controller.begin(false);
+        while (!engine.isEmpty()) engine.remove(0).run();
+        assertEquals("", listener.committed);
+    }
+
     private static int countSpaceKeys(FakeTransport transport) {
         int count = 0;
         for (ProtoCommands.Input input : transport.inputs) {
@@ -248,6 +313,7 @@ public final class JapaneseImeControllerTest {
         String preedit = "";
         int preeditCursor;
         int selectedCandidateId = -1;
+        boolean suggestAfterSubmit;
         /** Mimic Mozc's post-commit (zero-query) suggestions. */
         boolean suggestAfterCommit;
 
@@ -280,6 +346,15 @@ public final class JapaneseImeControllerTest {
                         .setType(ProtoCommands.Result.ResultType.STRING).setValue(preedit));
                 preedit = "";
                 preeditCursor = 0;
+            } else if (suggestAfterSubmit
+                    && input.getType() == ProtoCommands.Input.CommandType.SEND_COMMAND
+                    && input.getCommand().getType()
+                    == ProtoCommands.SessionCommand.CommandType.SUBMIT) {
+                output.setResult(ProtoCommands.Result.newBuilder()
+                        .setType(ProtoCommands.Result.ResultType.STRING).setValue("か"));
+                output.setAllCandidateWords(ProtoCandidateWindow.CandidateList.newBuilder()
+                        .addCandidates(ProtoCandidateWindow.CandidateWord.newBuilder()
+                                .setId(90).setIndex(0).setValue("が")));
             } else if (cursorEditing && input.getType() == ProtoCommands.Input.CommandType.SEND_KEY
                     && !input.getKey().hasSpecialKey()) {
                 preedit = insert(preedit, preeditCursor, input.getKey().getKeyString());

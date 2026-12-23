@@ -1,6 +1,7 @@
 package dev.kxki.keyapp.keyboard;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -153,10 +154,11 @@ public final class KeyPlacerTest {
         assertEquals(976f, placeholder.right, EPSILON);
     }
 
-    @Test public void inertFillersAreNotActions() {
-        List<KeyLayout.Key> keys = KeyLayout.build(input(KeyboardMode.japaneseKana(), false));
-        int inert = 0;
-        for (KeyLayout.Key key : keys) if (key.isInert()) inert++;
-        assertEquals(1, inert);
+    @Test public void japanesePanelHasNoDeadKeys() {
+        for (boolean split : new boolean[] {false, true}) {
+            for (KeyLayout.Key key : KeyLayout.build(input(KeyboardMode.japaneseKana(), split))) {
+                assertFalse(key.isInert());
+            }
+        }
     }
 }

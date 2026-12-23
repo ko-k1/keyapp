@@ -22,24 +22,26 @@ import android.widget.Toast;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Scanner;
+import java.util.function.BiConsumer;
 
+import dev.kxki.keyapp.english.EnglishSuggester;
+import dev.kxki.keyapp.keyboard.GlassPalette;
 import dev.kxki.keyapp.keyboard.KeyboardSettings;
 import dev.kxki.keyapp.keyboard.SplitMode;
+import dev.kxki.keyapp.keyboard.ThemeMode;
 import dev.kxki.keyapp.onboarding.OnboardingActivity;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 import dev.kxki.keyapp.prefs.PrefsKeys;
 
-/**
- * Sectioned settings for general users.
- *
- * <p>Previously a flat list with no setup guidance. Now: Setup (onboarding + system
- * settings), Privacy, Appearance and feel (including the new haptic and fade
- * switches), and Maintenance (resize, clear learning, notices, version).
- */
+/** Settings in sections: setup, privacy, English, dictionary, look, layout, maintenance. */
 public final class SettingsActivity extends Activity {
+    private LinearLayout root;
+    private SharedPreferences preferences;
+
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        LinearLayout root = new LinearLayout(this);
+        preferences = getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(48, 64, 48, 48);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -49,114 +51,82 @@ public final class SettingsActivity extends Activity {
         title.setTextSize(22);
         title.setGravity(Gravity.CENTER);
         root.addView(title);
-
         TextView status = new TextView(this);
         status.setText(MozcEngine.bundledAssetStatus(this));
         status.setGravity(Gravity.CENTER);
         root.addView(status);
 
-        SharedPreferences preferences =
-                getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
-
-        addSection(root, R.string.section_setup);
-        Button setup = new Button(this);
-        setup.setText(R.string.setup_keyboard);
-        setup.setOnClickListener(view ->
+        addSection(R.string.section_setup);
+        addButton(R.string.setup_keyboard, view ->
                 startActivity(new Intent(this, OnboardingActivity.class)));
-        root.addView(setup);
-
-        Button settings = new Button(this);
-        settings.setText(R.string.open_keyboard_settings);
-        settings.setOnClickListener(view ->
+        addButton(R.string.open_keyboard_settings, view ->
                 startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
-        root.addView(settings);
 
-        addSection(root, R.string.section_privacy);
-        Switch privacy = new Switch(this);
-        privacy.setText(R.string.always_private);
-        privacy.setChecked(KeyboardPrefsRepository.isManualPrivate(preferences));
-        privacy.setOnCheckedChangeListener((button, checked) ->
-                KeyboardPrefsRepository.setManualPrivate(preferences, checked));
-        root.addView(privacy);
+        addSection(R.string.section_privacy);
+        addSwitch(R.string.always_private, KeyboardPrefsRepository.isManualPrivate(preferences),
+                KeyboardPrefsRepository::setManualPrivate);
 
-        addSection(root, R.string.section_english);
-        Switch autoCaps = new Switch(this);
-        autoCaps.setText(R.string.auto_caps);
-        autoCaps.setChecked(KeyboardPrefsRepository.autoCapsEnabled(preferences, false));
-        autoCaps.setOnCheckedChangeListener((button, checked) ->
-                KeyboardPrefsRepository.setAutoCapsEnabled(preferences, checked));
-        root.addView(autoCaps);
+        addSection(R.string.section_english);
+        addSwitch(R.string.english_suggestions,
+                KeyboardPrefsRepository.englishSuggestionsEnabled(preferences),
+                KeyboardPrefsRepository::setEnglishSuggestionsEnabled);
+        addSwitch(R.string.auto_correct, KeyboardPrefsRepository.autoCorrectEnabled(preferences),
+                KeyboardPrefsRepository::setAutoCorrectEnabled);
+        addSwitch(R.string.auto_caps, KeyboardPrefsRepository.autoCapsEnabled(preferences, false),
+                KeyboardPrefsRepository::setAutoCapsEnabled);
+        addSwitch(R.string.double_space_period,
+                KeyboardPrefsRepository.doubleSpacePeriodEnabled(preferences, true),
+                KeyboardPrefsRepository::setDoubleSpacePeriodEnabled);
 
-        Switch doubleSpace = new Switch(this);
-        doubleSpace.setText(R.string.double_space_period);
-        doubleSpace.setChecked(KeyboardPrefsRepository.doubleSpacePeriodEnabled(preferences, true));
-        doubleSpace.setOnCheckedChangeListener((button, checked) ->
-                KeyboardPrefsRepository.setDoubleSpacePeriodEnabled(preferences, checked));
-        root.addView(doubleSpace);
-
-        addSection(root, R.string.section_dictionary);
-        Button dictionary = new Button(this);
-        dictionary.setText(R.string.open_user_dictionary);
-        dictionary.setOnClickListener(view ->
+        addSection(R.string.section_dictionary);
+        addButton(R.string.open_user_dictionary, view ->
                 startActivity(new Intent(this, UserDictionaryActivity.class)));
-        root.addView(dictionary);
 
-        addSection(root, R.string.section_appearance);
-        Switch flickPreview = new Switch(this);
-        flickPreview.setText(R.string.show_flick_previews);
-        flickPreview.setChecked(KeyboardPrefsRepository.flickPreview(preferences, true));
-        flickPreview.setOnCheckedChangeListener((button, checked) ->
-                KeyboardPrefsRepository.setFlickPreview(preferences, checked));
-        root.addView(flickPreview);
-
-        Switch haptic = new Switch(this);
-        haptic.setText(R.string.haptic_feedback);
-        haptic.setChecked(KeyboardPrefsRepository.hapticEnabled(preferences, true));
-        haptic.setOnCheckedChangeListener((button, checked) ->
-                KeyboardPrefsRepository.setHapticEnabled(preferences, checked));
-        root.addView(haptic);
-
-        Switch fade = new Switch(this);
-        fade.setText(R.string.key_fade);
-        fade.setChecked(KeyboardPrefsRepository.keyFadeEnabled(preferences, true));
-        fade.setOnCheckedChangeListener((button, checked) ->
-                KeyboardPrefsRepository.setKeyFadeEnabled(preferences, checked));
-        root.addView(fade);
-
-        addSlider(root, preferences, R.string.key_spacing,
-                KeyboardPrefsRepository.KEY_GAP_SETTING,
+        addSection(R.string.section_appearance);
+        addChoice(R.string.theme,
+                new int[] {R.string.theme_system, R.string.theme_light, R.string.theme_dark},
+                new ThemeMode[] {ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK},
+                KeyboardPrefsRepository.theme(preferences), KeyboardPrefsRepository::setTheme);
+        addSlider(R.string.glass_transparency, KeyboardPrefsRepository.GLASS_TRANSPARENCY_SETTING,
+                GlassPalette.DEFAULT_TRANSPARENCY, 0, 100);
+        if (!KeyboardPrefsRepository.isBlurEnabled(this)) {
+            TextView solid = new TextView(this);
+            solid.setText(R.string.glass_unavailable);
+            root.addView(solid);
+        }
+        addSwitch(R.string.show_flick_previews,
+                KeyboardPrefsRepository.flickPreview(preferences, true),
+                KeyboardPrefsRepository::setFlickPreview);
+        addSwitch(R.string.haptic_feedback,
+                KeyboardPrefsRepository.hapticEnabled(preferences, true),
+                KeyboardPrefsRepository::setHapticEnabled);
+        addSwitch(R.string.key_fade, KeyboardPrefsRepository.keyFadeEnabled(preferences, true),
+                KeyboardPrefsRepository::setKeyFadeEnabled);
+        addSlider(R.string.key_spacing, KeyboardPrefsRepository.KEY_GAP_SETTING,
                 KeyboardSettings.DEFAULT_KEY_GAP_DP, 0, KeyboardSettings.MAX_KEY_GAP_DP);
-        addSlider(root, preferences, R.string.key_roundness,
-                KeyboardPrefsRepository.KEY_RADIUS_SETTING,
+        addSlider(R.string.key_roundness, KeyboardPrefsRepository.KEY_RADIUS_SETTING,
                 KeyboardSettings.DEFAULT_KEY_RADIUS_DP, 0, KeyboardSettings.MAX_KEY_RADIUS_DP);
 
-        addSection(root, R.string.section_layout);
-        addSplitChoice(root, preferences);
-        addSlider(root, preferences, R.string.split_gap,
-                KeyboardPrefsRepository.SPLIT_GAP_SETTING, SplitMode.DEFAULT_GAP_PERCENT,
-                SplitMode.MIN_GAP_PERCENT, SplitMode.MAX_GAP_PERCENT);
+        addSection(R.string.section_layout);
+        addChoice(R.string.split_keyboard,
+                new int[] {R.string.split_off, R.string.split_auto, R.string.split_on},
+                new SplitMode[] {SplitMode.OFF, SplitMode.AUTO, SplitMode.ON},
+                KeyboardPrefsRepository.splitMode(preferences),
+                KeyboardPrefsRepository::setSplitMode);
+        addSlider(R.string.split_gap, KeyboardPrefsRepository.SPLIT_GAP_SETTING,
+                SplitMode.DEFAULT_GAP_PERCENT, SplitMode.MIN_GAP_PERCENT,
+                SplitMode.MAX_GAP_PERCENT);
 
-        addSection(root, R.string.section_maintenance);
-        Button resize = new Button(this);
-        resize.setText(R.string.resize_keyboard);
-        resize.setOnClickListener(view ->
+        addSection(R.string.section_maintenance);
+        addButton(R.string.resize_keyboard, view ->
                 startActivity(new Intent(this, KeyboardResizeActivity.class)));
-        root.addView(resize);
-
-        Button clear = new Button(this);
-        clear.setText(R.string.clear_learning);
-        clear.setOnClickListener(view -> new AlertDialog.Builder(this)
+        addButton(R.string.clear_learning, view -> new AlertDialog.Builder(this)
                 .setTitle(R.string.clear_learning_title)
                 .setMessage(R.string.clear_learning_message)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.clear, (dialog, which) -> clearLearning(clear))
+                .setPositiveButton(R.string.clear, (dialog, which) -> clearLearning(view))
                 .show());
-        root.addView(clear);
-
-        Button notices = new Button(this);
-        notices.setText(R.string.open_source_notices);
-        notices.setOnClickListener(view -> showNotices());
-        root.addView(notices);
+        addButton(R.string.open_source_notices, view -> showNotices());
 
         TextView version = new TextView(this);
         version.setText(versionName());
@@ -165,11 +135,12 @@ public final class SettingsActivity extends Activity {
         root.addView(version);
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
         scroll.addView(root);
         setContentView(scroll);
     }
 
-    private void addSection(LinearLayout root, int labelResource) {
+    private void addSection(int labelResource) {
         TextView section = new TextView(this);
         section.setText(labelResource);
         section.setTextSize(16);
@@ -178,41 +149,45 @@ public final class SettingsActivity extends Activity {
         root.addView(section);
     }
 
-    private String versionName() {
-        try {
-            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return getString(R.string.app_name) + " " + info.versionName;
-        } catch (Exception ignored) {
-            return getString(R.string.app_name);
-        }
+    private void addButton(int labelResource, View.OnClickListener onClick) {
+        Button button = new Button(this);
+        button.setText(labelResource);
+        button.setOnClickListener(onClick);
+        root.addView(button);
     }
 
-    private void addSplitChoice(LinearLayout root, SharedPreferences preferences) {
+    private void addSwitch(int labelResource, boolean enabled,
+            BiConsumer<SharedPreferences, Boolean> setter) {
+        Switch toggle = new Switch(this);
+        toggle.setText(labelResource);
+        toggle.setChecked(enabled);
+        toggle.setOnCheckedChangeListener((button, checked) -> setter.accept(preferences, checked));
+        root.addView(toggle);
+    }
+
+    private <T> void addChoice(int labelResource, int[] optionLabels, T[] values, T current,
+            BiConsumer<SharedPreferences, T> setter) {
         TextView label = new TextView(this);
-        label.setText(R.string.split_keyboard);
+        label.setText(labelResource);
         root.addView(label);
         RadioGroup group = new RadioGroup(this);
         group.setOrientation(RadioGroup.VERTICAL);
-        SplitMode current = KeyboardPrefsRepository.splitMode(preferences);
-        int[] labels = {R.string.split_off, R.string.split_auto, R.string.split_on};
-        SplitMode[] modes = {SplitMode.OFF, SplitMode.AUTO, SplitMode.ON};
-        for (int i = 0; i < modes.length; i++) {
+        for (int i = 0; i < values.length; i++) {
             RadioButton option = new RadioButton(this);
             option.setId(View.generateViewId());
-            option.setText(labels[i]);
-            SplitMode mode = modes[i];
+            option.setText(optionLabels[i]);
+            T value = values[i];
             group.addView(option);
-            if (mode == current) group.check(option.getId());
+            if (value == current) group.check(option.getId());
             option.setOnCheckedChangeListener((button, checked) -> {
-                if (checked) KeyboardPrefsRepository.setSplitMode(preferences, mode);
+                if (checked) setter.accept(preferences, value);
             });
         }
         root.addView(group);
     }
 
-    private void addSlider(LinearLayout root, SharedPreferences preferences, int labelResource,
-            KeyboardPrefsRepository.IntSetting setting, int defaultValue, int minimum,
-            int maximum) {
+    private void addSlider(int labelResource, KeyboardPrefsRepository.IntSetting setting,
+            int defaultValue, int minimum, int maximum) {
         TextView label = new TextView(this);
         SeekBar slider = new SeekBar(this);
         slider.setMin(minimum);
@@ -234,14 +209,24 @@ public final class SettingsActivity extends Activity {
         root.addView(slider);
     }
 
-    private void clearLearning(Button button) {
+    private String versionName() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return getString(R.string.app_name) + " " + info.versionName;
+        } catch (Exception ignored) {
+            return getString(R.string.app_name);
+        }
+    }
+
+    private void clearLearning(View button) {
         button.setEnabled(false);
         new Thread(() -> {
-            boolean cleared = MozcEngine.clearLearning(getApplicationContext());
+            boolean english = EnglishSuggester.clearLearned(getApplicationContext());
+            boolean japanese = MozcEngine.clearLearning(getApplicationContext());
             runOnUiThread(() -> {
                 button.setEnabled(true);
                 Toast.makeText(this,
-                        cleared ? R.string.learning_cleared : R.string.mozc_unavailable,
+                        english && japanese ? R.string.learning_cleared : R.string.mozc_unavailable,
                         Toast.LENGTH_SHORT).show();
             });
         }, "KeyApp-clear-learning").start();

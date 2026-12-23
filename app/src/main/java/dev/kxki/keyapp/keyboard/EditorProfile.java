@@ -25,6 +25,7 @@ public final class EditorProfile {
     static final int TYPE_NUMBER_VARIATION_PASSWORD = 0x00000010;
     static final int TYPE_TEXT_FLAG_MULTI_LINE = 0x00020000;
     static final int TYPE_TEXT_FLAG_IME_MULTI_LINE = 0x00040000;
+    static final int TYPE_TEXT_FLAG_NO_SUGGESTIONS = 0x00080000;
 
     // android.view.inputmethod.EditorInfo
     static final int IME_MASK_ACTION = 0x000000ff;
@@ -40,19 +41,24 @@ public final class EditorProfile {
     public final String enterLabel;
     /** Text field that accepts newlines, so up/down move between lines. */
     public final boolean multiLine;
+    private final boolean refusesSuggestions;
 
-    private EditorProfile(Kind kind, String enterLabel, boolean multiLine) {
+    private EditorProfile(Kind kind, String enterLabel, boolean multiLine,
+            boolean refusesSuggestions) {
         this.kind = kind;
         this.enterLabel = enterLabel;
         this.multiLine = multiLine;
+        this.refusesSuggestions = refusesSuggestions;
     }
 
     public static EditorProfile from(int inputType, int imeOptions) {
-        return new EditorProfile(classify(inputType), enterLabel(imeOptions), isMultiLine(inputType));
+        return new EditorProfile(classify(inputType), enterLabel(imeOptions), isMultiLine(inputType),
+                (inputType & TYPE_MASK_CLASS) == TYPE_CLASS_TEXT
+                        && (inputType & TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
     }
 
     public static EditorProfile plainText() {
-        return new EditorProfile(Kind.TEXT, "", true);
+        return new EditorProfile(Kind.TEXT, "", true, false);
     }
 
     static boolean isMultiLine(int inputType) {
@@ -138,6 +144,11 @@ public final class EditorProfile {
     /** Sentence auto-caps would corrupt addresses, passwords and raw terminals. */
     public boolean allowsAutoCaps() {
         return kind == Kind.TEXT;
+    }
+
+    /** English words are offered in prose only, and never where the app asks for silence. */
+    public boolean allowsSuggestions() {
+        return kind == Kind.TEXT && !refusesSuggestions;
     }
 
     public boolean allowsDoubleSpacePeriod() {
