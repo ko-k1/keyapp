@@ -34,6 +34,11 @@ Record one row per device before judging typing quality or latency.
 - [ ] Tap elsewhere in the text while composing kana: the text stays where it was and the next kana starts a new composition.
 - [ ] Tap between two kana that are still underlined: the next kana appears there. Check in a native app and in a web page.
 - [ ] Type kana in a chat app and web chat and press the app's send button without committing: the next kana does not bring the sent text back.
+- [ ] Type kana and rotate the phone before committing, in a browser and in a native app: the text stays, and the next kana follows it.
+- [ ] Bluetooth keyboard, KeyApp never shown since the phone started: tap around in a text. No crash message.
+- [ ] Right after "Force stop", open a PIN or number field: the first digits appear at once.
+- [ ] Tap the lock in a password field: it stays closed, and the next chat field is not private.
+- [ ] Full-width keyboard, save in the resize screen, then unfold the phone or choose a smaller display size: it fills the new width.
 - [ ] Terminal (Termux): backspace deletes.
 - [ ] Cursor in the middle of a text, flick backspace to delete to the end: nothing crashes (Android 13 and older are the ones at risk).
 - [ ] Switch to another keyboard, or turn KeyApp off in the system settings, while a field is open: no crash message.

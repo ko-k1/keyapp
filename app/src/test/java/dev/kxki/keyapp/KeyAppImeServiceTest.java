@@ -6,8 +6,10 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.SharedPreferences;
 import android.text.InputType;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -28,13 +30,20 @@ import dev.kxki.keyapp.ime.EditorTextCache;
 import dev.kxki.keyapp.ime.FakeEditor;
 import dev.kxki.keyapp.ime.ImeListener;
 import dev.kxki.keyapp.ime.TextEngine;
+import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 
 /** What the service makes of the selection reports an editor sends. */
 public final class KeyAppImeServiceTest {
     private static final String RESET = "resetComposition";
 
     private final List<String> calls = new ArrayList<>();
-    private final KeyAppImeService service = new KeyAppImeService();
+    /** Null for the tests that only look at what the engine is told. */
+    private FakeEditor editor;
+    private final KeyAppImeService service = new KeyAppImeService() {
+        @Override public InputConnection getCurrentInputConnection() {
+            return editor == null ? null : editor.connection();
+        }
+    };
     private EditorTextCache cache;
 
     @Before public void setUp() throws Exception {
@@ -131,6 +140,53 @@ public final class KeyAppImeServiceTest {
         report(5, -1, -1);
         report(6, -1, -1);
         assertEquals(Collections.emptyList(), calls);
+    }
+
+    /** A hardware keyboard, or an app that restores a draft: nothing was shown yet. */
+    @Test public void theCursorMayMoveBeforeTheKeyboardWasEverShown() {
+        cache.reset(5, 5);
+        report(2, -1, -1);
+        assertEquals(Collections.emptyList(), calls);
+    }
+
+    /** The system restarts the input of the same editor, which still underlines the text. */
+    @Test public void aRotationKeepsWhatWasBeingComposed() throws Exception {
+        field("clipboard").set(service, new ClipboardCaptureController(context()));
+        field("preferences").set(service, new FakePreferences().proxy);
+        editor = new FakeEditor("");
+        cache.reset(0, 0);
+        editor.connection().setComposingText("あい", 1);
+        compose("あい", true);
+
+        service.onStartInput(editorOf(InputType.TYPE_CLASS_TEXT), true);
+        assertEquals("", editor.composing());
+        editor.connection().setComposingText("う", 1);
+        assertEquals("あいう|", editor.toString());
+    }
+
+    /** The lock is closed there anyway, so the user would not see what the tap has changed. */
+    @Test public void theLockOfAPasswordFieldDoesNotChangeOtherFields() throws Exception {
+        SharedPreferences preferences = new FakePreferences().proxy;
+        field("clipboard").set(service, new ClipboardCaptureController(context()));
+        field("preferences").set(service, preferences);
+        for (boolean chosen : new boolean[] {false, true}) {
+            KeyboardPrefsRepository.setManualPrivate(preferences, chosen);
+            service.onStartInput(editorOf(InputType.TYPE_CLASS_TEXT
+                    | InputType.TYPE_TEXT_VARIATION_PASSWORD), false);
+            service.onPrivateModeToggle();
+            assertEquals(chosen, KeyboardPrefsRepository.isManualPrivate(preferences));
+            service.onFinishInput();
+        }
+        // Elsewhere it does what it says.
+        service.onStartInput(editorOf(InputType.TYPE_CLASS_TEXT), false);
+        service.onPrivateModeToggle();
+        assertFalse(KeyboardPrefsRepository.isManualPrivate(preferences));
+    }
+
+    private static EditorInfo editorOf(int inputType) {
+        EditorInfo info = new EditorInfo();
+        info.inputType = inputType;
+        return info;
     }
 
     @Test public void rawFieldsGetABackspaceKey() throws Exception {

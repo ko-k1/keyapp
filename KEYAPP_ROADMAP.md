@@ -255,6 +255,16 @@ No P0 issue is confirmed by this static review.
 - **Moved:** the user dictionary is now under Japanese input, resizing under Layout, the version of the Mozc data at the bottom. Stored settings are unchanged.
 - **Touch targets:** every control is at least 48 dp high; the switches were 27 dp.
 
+### KAI-18 — 2026-12-23 six reproduced bugs (record of changed behavior)
+
+- **Status:** Fixed, each with a regression test that fails without the fix. `ServiceInputTest` ran on the phone's own framework (Android 16) without installing the app. Not yet tried by hand: see `docs/device-checklist.md`.
+- **Crash:** the cursor may move before the keyboard was first shown (hardware keyboard, an app restoring a draft).
+- **Lost text:** a rotation restarts the input of the same editor. What was being composed is now finished there; the next kana used to replace it.
+- **Private mode:** the lock does nothing in a field that is private by itself. It used to switch the setting for all fields without showing it.
+- **Keyboard width:** the full width is stored as such, not as the width of the current screen. A width that an older version saved stays until the resize screen is saved once more on the screen it was made for, or reset.
+- **Number fields:** digits skip the engine and appear while it is still loading. The number pad of the kana panel still goes through it, because space converts there.
+- **English learning:** a word counts once however it ends, and what is left of a partly replaced word is not learned.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline

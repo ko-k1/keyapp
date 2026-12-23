@@ -45,6 +45,39 @@ public final class KeyboardFrameTest {
         assertEquals("400x230 left 0 gap 0", text(frame.wanted()));
     }
 
+    private int widthOnAScreenOf(int availableWidth, ResizeGeometry.Frame stored) {
+        KeyboardFrame next = new KeyboardFrame(2f);
+        next.set(stored.widthDp, stored.heightDp, stored.leftDp, stored.bottomGapDp);
+        next.setAvailable(availableWidth, 800);
+        return next.widthDp();
+    }
+
+    /** A phone that unfolds, or a smaller display size. */
+    @Test public void aKeyboardOverTheWholeWidthFillsTheNextScreenToo() {
+        // Never dragged, saved by an older version as the width of the screen, and
+        // dragged away from the border and back in two steps.
+        frame.set(KeyboardFrame.UNBOUNDED, 300, 0, 0);
+        frame.setAvailable(WIDTH, 800);
+        assertEquals(600, widthOnAScreenOf(600, frame.toStore()));
+        frame.set(WIDTH, 300, 0, 0);
+        assertEquals(600, widthOnAScreenOf(600, frame.toStore()));
+        frame.startDrag(ResizeGeometry.RIGHT);
+        frame.drag(-50, 0, WIDTH, 800);
+        frame.startDrag(ResizeGeometry.RIGHT);
+        frame.drag(50, 0, WIDTH, 800);
+        assertEquals(600, widthOnAScreenOf(600, frame.toStore()));
+        assertEquals(320, widthOnAScreenOf(320, frame.toStore()));
+    }
+
+    @Test public void aNarrowerKeyboardKeepsItsWidth() {
+        frame.set(350, 300, 20, 0);
+        frame.setAvailable(WIDTH, 800);
+        assertEquals("350x300 left 20 gap 0", text(frame.toStore()));
+        // It covers a smaller screen, but the user wanted those 350 dp.
+        frame.setAvailable(320, 800);
+        assertEquals("350x300 left 20 gap 0", text(frame.toStore()));
+    }
+
     @Test public void theHeightStaysWithinItsLimits() {
         frame.set(WIDTH, 5000, 0, 0);
         assertEquals(KeyboardGeometry.MAX_HEIGHT_DP, frame.heightDp());

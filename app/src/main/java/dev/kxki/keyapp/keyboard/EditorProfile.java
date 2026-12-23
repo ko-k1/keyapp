@@ -131,19 +131,28 @@ public final class EditorProfile {
      * language the user last chose.
      */
     public KeyboardMode initialMode(boolean lastJapanese) {
+        if (wantsDigits()) return KeyboardMode.japaneseNumbers();
         switch (kind) {
-            case NUMBER:
-            case PHONE:
-            case DATETIME:
-                return KeyboardMode.japaneseNumbers();
             case PASSWORD:
-                return numeric ? KeyboardMode.japaneseNumbers() : KeyboardMode.english();
             case EMAIL:
             case URI:
                 return KeyboardMode.english();
             default:
                 return lastJapanese ? KeyboardMode.japaneseKana() : KeyboardMode.english();
         }
+    }
+
+    private boolean wantsDigits() {
+        return numeric || kind == Kind.PHONE || kind == Kind.DATETIME;
+    }
+
+    /**
+     * Whether keys of this panel go through the conversion engine. Digits in a
+     * field for digits do not: they must not wait until it has loaded. In prose
+     * the number pad belongs to the kana panel, and space on it still converts.
+     */
+    public boolean needsEngine(KeyboardMode mode) {
+        return mode.japanese && !(mode.numberMode && wantsDigits());
     }
 
     /** Only prose fields record the user's language choice. */

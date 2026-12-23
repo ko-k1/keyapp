@@ -18,6 +18,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Collections;
 import java.util.List;
 
@@ -215,6 +217,70 @@ public final class EnglishTyperTest {
         open("");
         type("koha");
         assertFalse(shown(), shown().contains("kohari"));
+    }
+
+    /** How often {@code word} was learned, according to the file. */
+    private int uses(String word) throws IOException {
+        typer.save();
+        if (!learned.exists()) return 0;
+        for (String line : Files.readAllLines(learned.toPath(), StandardCharsets.UTF_8)) {
+            String[] parts = line.split("\t");
+            if (parts[0].equals("w") && parts[2].equals(word)) return Integer.parseInt(parts[1]);
+        }
+        return 0;
+    }
+
+    @Test public void aWordIsLearnedOnceHoweverItEnds() throws IOException {
+        open("");
+        type("see you tomor");
+        pick("tomorrow");
+        type(". ");
+        assertEquals("see you tomorrow. |", editor.toString());
+        assertEquals(1, uses("tomorrow"));
+        assertEquals(1, uses("you"));
+
+        // The space of a finished word is taken back for a comma.
+        type("see");
+        typer.space(now += 1000);
+        typer.backspace();
+        type(",");
+        assertEquals(2, uses("see"));
+
+        // Picked in front of a space, so that none was added.
+        open(" and");
+        editor.moveTo(0);
+        cache.onSelectionChanged(0, 0);
+        typer.onEditorMoved();
+        type("tomor");
+        pick("tomorrow");
+        type(",");
+        assertEquals("tomorrow,| and", editor.toString());
+        assertEquals(2, uses("tomorrow"));
+    }
+
+    @Test public void theNextWordAndAChangedOneAreLearned() throws IOException {
+        open("");
+        type("tomor");
+        pick("tomorrow");
+        type("morning ");
+        assertEquals(1, uses("morning"));
+        type("mornings");
+        type(" ");
+        typer.backspace();
+        typer.backspace();
+        type(" ");
+        assertEquals("tomorrow morning morning |", editor.toString());
+        assertEquals(2, uses("morning"));
+    }
+
+    @Test public void theRestOfAReplacedWordIsNotLearned() throws IOException {
+        open("the keyboard");
+        editor.select(8, 12);
+        cache.onSelectionChanged(8, 12);
+        typer.onEditorMoved();
+        type(" ");
+        assertEquals("the keyb |", editor.toString());
+        assertEquals(0, uses("keyb"));
     }
 
     @Test public void clearingForgetsWordsInMemoryAndOnDisk() throws IOException {

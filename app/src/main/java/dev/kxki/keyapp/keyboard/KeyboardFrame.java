@@ -40,6 +40,17 @@ public final class KeyboardFrame {
     /** The frame to remember: as configured, except for what was dragged. */
     public ResizeGeometry.Frame wanted() { return wanted; }
 
+    /**
+     * {@link #wanted} for storing. A keyboard over the whole width is stored as
+     * such, not as the width of this screen: it has to fill the next one too, when
+     * the phone unfolds or the display size changes.
+     */
+    public ResizeGeometry.Frame toStore() {
+        boolean fullWidth = wanted.leftDp == 0 && wanted.widthDp == availableWidthDp;
+        return new ResizeGeometry.Frame(fullWidth ? UNBOUNDED : wanted.widthDp,
+                wanted.heightDp, wanted.leftDp, wanted.bottomGapDp);
+    }
+
     public void set(int width, int height, int left, int bottomGap) {
         wanted = new ResizeGeometry.Frame(Math.max(1, width),
                 KeyboardGeometry.constrainHeight(height),

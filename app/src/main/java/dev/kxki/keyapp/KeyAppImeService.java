@@ -45,8 +45,10 @@ import dev.kxki.keyapp.privacy.PrivacyPolicy;
  * Connects the editor, the keyboard view and the two ways of typing: Japanese
  * goes through the {@link TextEngine} on its own thread, Latin text through
  * {@link EnglishTyper} straight into the editor.
+ *
+ * <p>Not final only because tests put their own editor behind it.
  */
-public final class KeyAppImeService extends InputMethodService
+public class KeyAppImeService extends InputMethodService
         implements KeyboardView.OnKeyboardAction, ImeListener, EnglishTyper.Host {
     private static final int DEFAULT_HEIGHT_DP = 300;
 
@@ -112,6 +114,10 @@ public final class KeyAppImeService extends InputMethodService
 
     @Override public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
+        // After a rotation the same editor goes on and still underlines our text,
+        // which the engine is about to forget: the next kana would replace it.
+        InputConnection connection = getCurrentInputConnection();
+        if (composing.isActive() && connection != null) connection.finishComposingText();
         forcedPrivate = PrivacyPolicy.isSensitive(attribute);
         manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
         clipboard.setPrivate(isPrivate());
@@ -143,7 +149,7 @@ public final class KeyAppImeService extends InputMethodService
                     KeyboardPrefsRepository.lastJapanese(preferences)));
         }
         // begin() reset the engine to non-Japanese; re-sync it with the panel.
-        controller.setJapanese(keyboard.mode().japanese);
+        controller.setJapanese(needsEngine());
         typer.start(typerOptions());
         refreshAutoCaps();
         typer.onEditorMoved();
@@ -203,7 +209,7 @@ public final class KeyAppImeService extends InputMethodService
             // A key on its way brings its own cursor, which wins.
             if (controller.isIdle()) controller.placeCursor(composing.cursorInCodePoints());
         } else if (moved && !composing.isActive() && controller.isIdle()
-                && (keyboard.mode().japanese || state != null && !state.candidates.isEmpty())) {
+                && (needsEngine() || state != null && !state.candidates.isEmpty())) {
             // Suggestions for the next word made sense at the old position only,
             // and the text in front of the cursor is another one now.
             activeToken = controller.resetComposition();
@@ -215,9 +221,14 @@ public final class KeyAppImeService extends InputMethodService
 
     // ------------------------------------------------------ keyboard actions
 
-    /** Letters may skip the engine unless one of its edits is still on the way. */
+    /** False before the keyboard was first shown: the editor may report earlier than that. */
+    private boolean needsEngine() {
+        return keyboard != null && profile.needsEngine(keyboard.mode());
+    }
+
+    /** Letters and digits may skip the engine unless one of its edits is still on the way. */
     private boolean typesDirectly() {
-        return !keyboard.mode().japanese && controller.isIdle() && activeToken != 0;
+        return !needsEngine() && controller.isIdle() && activeToken != 0;
     }
 
     @Override public void onKana(String kana) { controller.kana(kana); }
@@ -232,7 +243,9 @@ public final class KeyAppImeService extends InputMethodService
         if (typesDirectly()) typer.backspace(); else controller.backspace(japanese);
     }
 
-    @Override public void onDeleteRange(DeleteRange range) { controller.deleteRange(range); }
+    @Override public void onDeleteRange(DeleteRange range) {
+        if (typesDirectly()) onDeleteRange(activeToken, range); else controller.deleteRange(range);
+    }
 
     @Override public void onSpace(boolean japanese) {
         if (typesDirectly()) typer.space(SystemClock.uptimeMillis());
@@ -254,7 +267,7 @@ public final class KeyAppImeService extends InputMethodService
     }
 
     @Override public void onModeChanged(KeyboardMode mode) {
-        controller.setJapanese(mode.japanese);
+        controller.setJapanese(needsEngine());
         // Only a deliberate language choice in a prose field is remembered:
         // the number pad of a PIN field must not flip the next chat to kana.
         boolean languageKey = mode.isEnglishPanel() || mode.isFlickEntry();
@@ -287,6 +300,9 @@ public final class KeyAppImeService extends InputMethodService
     }
 
     @Override public void onPrivateModeToggle() {
+        // The field keeps the lock closed. Switching the setting behind it would show
+        // nothing here and surprise the user in every other field.
+        if (forcedPrivate) return;
         manualPrivate = !KeyboardPrefsRepository.isManualPrivate(preferences);
         KeyboardPrefsRepository.setManualPrivate(preferences, manualPrivate);
         clipboard.setPrivate(isPrivate());
