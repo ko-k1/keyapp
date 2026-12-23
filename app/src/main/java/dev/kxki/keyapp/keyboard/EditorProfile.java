@@ -42,10 +42,13 @@ public final class EditorProfile {
     /** Text field that accepts newlines, so up/down move between lines. */
     public final boolean multiLine;
     private final boolean refusesSuggestions;
+    /** Takes digits only; a PIN is a password and a number. */
+    private final boolean numeric;
 
     private EditorProfile(Kind kind, String enterLabel, boolean multiLine,
-            boolean refusesSuggestions) {
+            boolean refusesSuggestions, boolean numeric) {
         this.kind = kind;
+        this.numeric = numeric;
         this.enterLabel = enterLabel;
         this.multiLine = multiLine;
         this.refusesSuggestions = refusesSuggestions;
@@ -54,11 +57,17 @@ public final class EditorProfile {
     public static EditorProfile from(int inputType, int imeOptions) {
         return new EditorProfile(classify(inputType), enterLabel(imeOptions), isMultiLine(inputType),
                 (inputType & TYPE_MASK_CLASS) == TYPE_CLASS_TEXT
-                        && (inputType & TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0);
+                        && (inputType & TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0,
+                (inputType & TYPE_MASK_CLASS) == TYPE_CLASS_NUMBER);
     }
 
     public static EditorProfile plainText() {
-        return new EditorProfile(Kind.TEXT, "", true, false);
+        return new EditorProfile(Kind.TEXT, "", true, false, false);
+    }
+
+    /** Whether the same panel suits both, so that a restarted field may keep it. */
+    public boolean isSameKind(EditorProfile other) {
+        return kind == other.kind && numeric == other.numeric;
     }
 
     static boolean isMultiLine(int inputType) {
@@ -117,9 +126,9 @@ public final class EditorProfile {
     }
 
     /**
-     * Panel to show when this field gains focus. Numeric fields get the number
-     * pad; addresses and passwords stay on ASCII; prose restores the language
-     * the user last chose.
+     * Panel to show when this field gains focus. Numeric fields and PINs get the
+     * number pad; addresses and passwords stay on ASCII; prose restores the
+     * language the user last chose.
      */
     public KeyboardMode initialMode(boolean lastJapanese) {
         switch (kind) {
@@ -128,6 +137,7 @@ public final class EditorProfile {
             case DATETIME:
                 return KeyboardMode.japaneseNumbers();
             case PASSWORD:
+                return numeric ? KeyboardMode.japaneseNumbers() : KeyboardMode.english();
             case EMAIL:
             case URI:
                 return KeyboardMode.english();

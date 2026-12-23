@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import android.text.Editable;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -18,6 +19,10 @@ import org.junit.runner.RunWith;
 import dev.kxki.keyapp.ime.EditorTextCache;
 import dev.kxki.keyapp.ime.InputConnectionOps;
 import dev.kxki.keyapp.keyboard.DeleteRange;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * KAI-06 (instrumentation layer): minimal editor integration using a real
@@ -66,6 +71,24 @@ public final class EditorIntegrationTest {
             assertEquals(String.join("", java.util.Arrays.copyOf(characters, left)),
                     editor.editable().toString());
         }
+    }
+
+    @Test public void rawEditorsReceiveTheBackspaceKey() {
+        List<Integer> keys = new ArrayList<>();
+        View view = new View(ApplicationProvider.getApplicationContext());
+        InputConnection terminal = new BaseInputConnection(view, false) {
+            @Override public boolean sendKeyEvent(KeyEvent event) {
+                keys.add(event.getAction());
+                keys.add(event.getKeyCode());
+                return true;
+            }
+        };
+        EditorTextCache cache = new EditorTextCache();
+        cache.reset(0, 0);
+        cache.setRaw();
+        cache.backspace(terminal);
+        assertEquals(Arrays.asList(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL,
+                KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL), keys);
     }
 
     @Test public void passwordFieldRequestsPrivateMode() {

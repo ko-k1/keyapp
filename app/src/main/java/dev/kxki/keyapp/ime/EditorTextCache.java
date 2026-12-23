@@ -19,8 +19,10 @@ public final class EditorTextCache {
     private boolean valid;
     /** Older text exists that did not fit. */
     private boolean truncated;
-    /** The editor does not expose its text; do not keep asking. */
-    private boolean unsupported;
+    /** The editor gave no text; do not ask again before the cursor moves. */
+    private boolean unanswered;
+    /** The app handles keys itself and has no text to edit, like a terminal. */
+    private boolean raw;
     /** Cursor after our edits, and the one the editor confirmed last. */
     private int expected = UNKNOWN;
     private int reported = UNKNOWN;
@@ -30,12 +32,16 @@ public final class EditorTextCache {
 
     /** A new editor with its initial selection. */
     public void reset(int selectionStart, int selectionEnd) {
-        unsupported = false;
+        unanswered = false;
+        raw = false;
         valid = false;
         composing = 0;
         expected = reported = selectionStart;
         selection = selectionStart != selectionEnd;
     }
+
+    /** The new editor takes key events instead of edits. */
+    public void setRaw() { raw = true; }
 
     /** Forgets the text after an edit this class was not told about. */
     public void drop() {
@@ -44,9 +50,15 @@ public final class EditorTextCache {
         composing = 0;
     }
 
-    /** Up to {@link #CAPACITY} characters before the cursor; empty when unknown. */
+    /** Whether the text before the cursor could be read, so that "" means there is none. */
+    public boolean isKnown(InputConnection connection) {
+        before(connection);
+        return valid;
+    }
+
+    /** Up to {@link #CAPACITY} characters before the cursor; also empty when unknown. */
     public CharSequence before(InputConnection connection) {
-        if (valid || unsupported || connection == null) return valid ? before : "";
+        if (valid || unanswered || connection == null) return valid ? before : "";
         CharSequence text;
         try {
             text = connection.getTextBeforeCursor(CAPACITY, 0);
@@ -55,7 +67,7 @@ public final class EditorTextCache {
         }
         before.setLength(0);
         if (text == null) {
-            unsupported = true;
+            unanswered = true;
             return "";
         }
         before.append(text);
@@ -94,6 +106,11 @@ public final class EditorTextCache {
 
     /** Deletes the selection, or the last visible character (all of an emoji). */
     public void backspace(InputConnection connection) {
+        if (raw) {
+            InputConnectionOps.sendBackspaceKey(connection);
+            drop();
+            return;
+        }
         if (selection) {
             connection.commitText("", 1);
             inserted("");
@@ -126,6 +143,7 @@ public final class EditorTextCache {
         selection = start != end;
         expected = start;
         valid = false;
+        unanswered = false;
         return true;
     }
 }

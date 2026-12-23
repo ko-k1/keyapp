@@ -248,6 +248,14 @@ public final class EnglishTyperTest {
         assertTrue(bar.isEmpty());
     }
 
+    @Test public void nothingIsOfferedWhenTheAppHidesItsText() throws IOException {
+        open("hel");
+        editor.mute = true;
+        cache.reset(3, 3);
+        typer.refresh();
+        assertTrue(shown(), bar.isEmpty());
+    }
+
     @Test public void aBarThatIsOutOfDateNeverReplacesText() throws IOException {
         open("");
         type("tomor");
