@@ -247,6 +247,14 @@ No P0 issue is confirmed by this static review.
 - **Limits:** arm64 only; on x86 emulators Mozc's order stays. A phrase boundary that Mozc gets wrong stays wrong. Phones without the dot-product instructions (before about 2018) need three times as long.
 - **Looked at and not taken:** Mitsume's own converter with its 158 MB dictionary, which would replace Mozc. Re-ordering only the sentences Mozc lists, which could gain 4 points on AJIMEE at most.
 
+### KAI-17 — 2026-12-23 rich black settings (record of changed behavior)
+
+- **Status:** Implemented. Unit tests and lint pass. The four screens were drawn on the phone's own framework without installing, in English and Japanese, portrait and landscape, and at 320 dp with 200 % text. Not yet installed and tried by hand: see `docs/device-checklist.md`.
+- **Look:** settings, setup, dictionary and resize screens share one design: cards on a nearly black background with the cool undertone of the dark glass. As on the keyboard, what is on is white and what performs an action is blue. Colors, sizes and drawables are resources (`colors.xml`, `styles.xml`); `ui/Page` only builds the structure. `ScreenColorsTest` keeps the contrast. No new dependency.
+- **Preview:** the appearance section shows a real `KeyboardView` that follows every setting at once. Its keys can be tried but type nowhere, since nothing listens to them.
+- **Moved:** the user dictionary is now under Japanese input, resizing under Layout, the version of the Mozc data at the bottom. Stored settings are unchanged.
+- **Touch targets:** every control is at least 48 dp high; the switches were 27 dp.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stands in for the blurred app behind the glass of the keyboard. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:angle="315"
+        android:endColor="#ffd9835f"
+        android:centerColor="#ff7a5a9e"
+        android:startColor="#ff2f6fb0" />
+</shape>

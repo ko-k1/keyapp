@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.List;
 
 import dev.kxki.keyapp.prefs.PrefsKeys;
+import dev.kxki.keyapp.ui.Page;
 import dev.kxki.keyapp.userdict.UserDictionaryEntry;
 import dev.kxki.keyapp.userdict.UserDictionaryRepository;
 
@@ -32,7 +33,8 @@ public final class UserDictionaryActivity extends Activity {
     public static final String EXTRA_READING = "reading";
 
     private SharedPreferences preferences;
-    private LinearLayout list;
+    private Page page;
+    private TextView count;
     private EditText readingInput;
     private EditText wordInput;
 
@@ -40,50 +42,19 @@ public final class UserDictionaryActivity extends Activity {
         super.onCreate(savedInstanceState);
         preferences = getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 64, 48, 48);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        page = new Page(this);
+        page.title(R.string.user_dictionary_title, R.string.user_dictionary_description);
 
-        TextView title = new TextView(this);
-        title.setText(R.string.user_dictionary_title);
-        title.setTextSize(22);
-        title.setGravity(Gravity.CENTER);
-        root.addView(title);
-
-        TextView description = new TextView(this);
-        description.setText(R.string.user_dictionary_description);
-        description.setGravity(Gravity.CENTER);
-        description.setPadding(0, 8, 0, 24);
-        root.addView(description);
-
-        readingInput = new EditText(this);
-        readingInput.setHint(R.string.reading_hint);
+        readingInput = page.field(R.string.reading_hint);
         String preset = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_READING);
         if (preset != null && !preset.isEmpty()) readingInput.setText(preset);
-        root.addView(readingInput);
-
-        wordInput = new EditText(this);
-        wordInput.setHint(R.string.word_hint);
-        root.addView(wordInput);
-
-        Button register = new Button(this);
-        register.setText(R.string.register_word);
-        register.setOnClickListener(view -> registerFromInputs());
-        root.addView(register);
-
-        TextView listTitle = new TextView(this);
-        listTitle.setPadding(0, 32, 0, 8);
-        listTitle.setGravity(Gravity.CENTER);
-        list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        root.addView(listTitle);
-        root.addView(list);
-        list.setTag(listTitle);
+        wordInput = page.field(R.string.word_hint);
+        page.button(R.string.register_word, view -> registerFromInputs());
+        count = page.section(0);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
-        scroll.addView(root);
+        scroll.addView(page.view());
         setContentView(scroll);
     }
 
@@ -120,36 +91,30 @@ public final class UserDictionaryActivity extends Activity {
     }
 
     private void reload() {
-        list.removeAllViews();
+        page.clearCard();
         List<UserDictionaryEntry> entries =
                 new ArrayList<>(UserDictionaryRepository.loadAll(preferences));
         Collections.sort(entries, Comparator.comparing((UserDictionaryEntry entry) -> entry.reading)
                 .thenComparing(entry -> entry.word));
-        TextView listTitle = (TextView) list.getTag();
-        listTitle.setText(getString(R.string.dictionary_count, entries.size(),
+        count.setText(getString(R.string.dictionary_count, entries.size(),
                 UserDictionaryRepository.MAX_ENTRIES));
         if (entries.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText(R.string.dictionary_empty);
-            empty.setGravity(Gravity.CENTER);
-            list.addView(empty);
+            page.info(R.string.dictionary_empty);
             return;
         }
         for (UserDictionaryEntry entry : entries) {
             LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView label = new TextView(this);
+            TextView label = new TextView(this, null, 0, R.style.Row_Word);
             label.setText(entry.reading + " → " + entry.word);
-            label.setPadding(0, 8, 16, 8);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            row.addView(label, params);
-            Button delete = new Button(this);
+            row.addView(label, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            Button delete = new Button(this, null, 0, R.style.Row_Quiet);
             delete.setText(R.string.delete_word);
+            delete.setContentDescription(getString(R.string.delete_word) + " " + label.getText());
             delete.setOnClickListener(view -> confirmDelete(entry));
             row.addView(delete);
-            list.addView(row);
+            page.row(row);
         }
     }
 

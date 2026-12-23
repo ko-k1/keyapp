@@ -1,0 +1,18 @@
+<resources>
+    <!-- Rich black: nearly black with the cool undertone of the keyboard's dark glass. -->
+    <color name="ink">#ff08080b</color>
+    <!-- Cards on the ink, and controls on a card. -->
+    <color name="surface">#ff131317</color>
+    <color name="surface_high">#ff1f1f25</color>
+    <color name="hairline">#ff26262d</color>
+    <!-- Edges of controls that are off; at least 3:1 against a card. -->
+    <color name="control_edge">#ff73737f</color>
+
+    <color name="text">#fff5f5f7</color>
+    <color name="text_quiet">#ffa3a3ad</color>
+    <color name="danger">#ffff8a80</color>
+    <!-- As on the keyboard: what is on is white, what performs an action is blue. -->
+    <color name="action">#ff0f6bdc</color>
+    <color name="action_text">#ffffffff</color>
+    <color name="ripple">#1fffffff</color>
+</resources>

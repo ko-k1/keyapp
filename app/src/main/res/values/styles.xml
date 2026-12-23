@@ -1,5 +1,185 @@
 <resources>
+    <!-- All screens are rich black, whatever theme the keyboard itself uses. -->
     <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:fontFamily">sans</item>
+        <item name="android:colorBackground">@color/ink</item>
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:statusBarColor">@color/ink</item>
+        <item name="android:navigationBarColor">@color/ink</item>
+        <item name="android:colorAccent">@color/text</item>
+        <item name="android:colorControlHighlight">@color/ripple</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_quiet</item>
+        <item name="android:alertDialogTheme">@style/Dialog</item>
+    </style>
+
+    <style name="Dialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog</item>
+        <item name="android:colorAccent">@color/text</item>
+        <item name="android:colorControlHighlight">@color/ripple</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_quiet</item>
+        <item name="android:buttonBarButtonStyle">@style/DialogButton</item>
+    </style>
+
+    <style name="DialogButton" parent="android:style/Widget.Material.Button.Borderless.Colored">
+        <item name="android:textAllCaps">false</item>
+    </style>
+
+    <style name="Text" parent="android:style/Widget.Material.TextView">
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+    </style>
+
+    <style name="Text.Title">
+        <item name="android:textSize">30sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">-0.01</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
+    </style>
+
+    <style name="Text.Quiet">
+        <item name="android:textColor">@color/text_quiet</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
+    </style>
+
+    <style name="Text.Section">
+        <item name="android:textColor">@color/text_quiet</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingTop">28dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:paddingBottom">10dp</item>
+    </style>
+
+    <!-- Digits of one width, so the number does not shake while the slider moves. -->
+    <style name="Text.Value">
+        <item name="android:textColor">@color/text_quiet</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+    </style>
+
+    <!-- Second line of a row. -->
+    <style name="Summary">
+        <item name="android:textColor">@color/text_quiet</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="Card">
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/card</item>
+        <item name="android:divider">@drawable/row_divider</item>
+        <item name="android:showDividers">middle</item>
+    </style>
+
+    <!-- A line of a card: the whole width is the target. -->
+    <style name="Row" parent="android:style/Widget.Material.Button.Borderless">
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:minHeight">60dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:paddingBottom">12dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/row_text</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+    </style>
+
+    <style name="Row.Info" parent="android:style/Widget.Material.TextView">
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingTop">16dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:paddingBottom">16dp</item>
+        <item name="android:textColor">@color/text_quiet</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:lineSpacingExtra">2dp</item>
+    </style>
+
+    <!-- An entry of the user dictionary. -->
+    <style name="Row.Word" parent="Row.Info">
+        <item name="android:paddingEnd">0dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">16sp</item>
+    </style>
+
+    <style name="Row.Link">
+        <item name="android:drawableEnd">@drawable/chevron</item>
+        <item name="android:drawablePadding">12dp</item>
+    </style>
+
+    <!-- A second action at the end of a row. -->
+    <style name="Row.Quiet">
+        <item name="android:textColor">@color/text_quiet</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="Row.Danger">
+        <item name="android:textColor">@color/row_danger</item>
+    </style>
+
+    <style name="Row.Switch">
+        <item name="android:thumb">@drawable/switch_thumb</item>
+        <item name="android:track">@drawable/switch_track</item>
+        <item name="android:showText">false</item>
+        <item name="android:switchMinWidth">54dp</item>
+        <item name="android:switchPadding">16dp</item>
+    </style>
+
+    <style name="Slider" parent="android:style/Widget.Material.SeekBar">
+        <item name="android:progressDrawable">@drawable/slider_track</item>
+        <item name="android:thumb">@drawable/slider_thumb</item>
+        <item name="android:splitTrack">false</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+    </style>
+
+    <style name="Segment" parent="android:style/Widget.Material.CompoundButton.RadioButton">
+        <item name="android:button">@null</item>
+        <item name="android:background">@drawable/segment</item>
+        <item name="android:gravity">center</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:textColor">@color/segment_text</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+    </style>
+
+    <style name="Button" parent="android:style/Widget.Material.Button">
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0</item>
+    </style>
+
+    <style name="Button.Primary">
+        <item name="android:background">@drawable/button_primary</item>
+        <item name="android:textColor">@color/action_text</item>
+    </style>
+
+    <style name="Button.Quiet">
+        <item name="android:background">@drawable/button_quiet</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+
+    <style name="Field" parent="android:style/Widget.Material.EditText">
+        <item name="android:background">@drawable/field</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:padding">16dp</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textColorHint">@color/text_quiet</item>
+        <item name="android:textSize">16sp</item>
     </style>
 </resources>

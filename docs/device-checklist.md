@@ -53,6 +53,8 @@ Record one row per device before judging typing quality or latency.
 - [ ] Kana panel with many candidates: swipe the strip down; the list follows the finger, springs open or shut on release, and can be caught on the way. Swipe up on the strip (or the arrow) closes it. Sideways still scrolls the strip.
 - [ ] While the list moves nothing stutters (check at the highest refresh rate); choosing a word folds it away and the keys accept the next touch at once.
 - [ ] "Remove animations" in accessibility settings: the list opens and closes at once.
+- [ ] Settings: the keyboard in the appearance section follows every slider, switch and theme at once; its keys move and vibrate, and dragging over it up or down scrolls the page. Private mode closes its lock.
+- [ ] Settings, setup, dictionary and resize screens: no grey system bars around the black, ripples stay inside the round corners, dialogs are readable. TalkBack reads each slider with its value and each switch with its state.
 
 ## Metrics baseline (fill before any optimization)
 

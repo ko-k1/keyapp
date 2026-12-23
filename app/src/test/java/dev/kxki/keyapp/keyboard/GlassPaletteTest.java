@@ -95,7 +95,7 @@ public final class GlassPaletteTest {
         return color >> shift & 0xff;
     }
 
-    private static double contrast(int first, int second) {
+    public static double contrast(int first, int second) {
         double a = luminance(first);
         double b = luminance(second);
         return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);

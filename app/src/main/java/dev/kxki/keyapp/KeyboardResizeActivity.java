@@ -16,6 +16,7 @@ import dev.kxki.keyapp.keyboard.GlassSheet;
 import dev.kxki.keyapp.keyboard.KeyboardGeometry;
 import dev.kxki.keyapp.keyboard.ResizeGeometry;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
+import dev.kxki.keyapp.ui.Page;
 
 public final class KeyboardResizeActivity extends Activity {
     private KeyboardView keyboard;
@@ -25,19 +26,17 @@ public final class KeyboardResizeActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xff202028);
         root.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
 
-        TextView instructions = new TextView(this);
+        TextView instructions = new TextView(this, null, 0, R.style.Text);
         instructions.setText(R.string.resize_keyboard_instructions);
-        instructions.setTextSize(18);
         instructions.setGravity(Gravity.CENTER);
         instructions.setPadding(dp(20), dp(20), dp(20), dp(16));
         root.addView(instructions, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout preview = new FrameLayout(this);
-        preview.setBackgroundColor(0xff343440);
+        preview.setBackgroundResource(R.color.surface);
 
         keyboard = new KeyboardView(this);
         keyboard.setResizeMode(true);
@@ -58,19 +57,20 @@ public final class KeyboardResizeActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         LinearLayout controls = new LinearLayout(this);
-        int[] labelResources = {R.string.reset, R.string.cancel, R.string.save};
-        for (int labelResource : labelResources) {
-            Button button = new Button(this);
-            button.setText(labelResource);
-            controls.addView(button, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            if (labelResource == R.string.reset) button.setOnClickListener(view ->
-                    keyboard.setKeyboardFrame(screenWidthDp(this), 300, 0, 0));
-            else if (labelResource == R.string.cancel) button.setOnClickListener(view -> finish());
-            else button.setOnClickListener(view -> save());
-        }
+        controls.setPadding(dp(12), dp(12), dp(12), dp(12));
+        addControl(controls, Page.quiet(this, R.string.reset, view ->
+                keyboard.setKeyboardFrame(screenWidthDp(this), 300, 0, 0)));
+        addControl(controls, Page.quiet(this, R.string.cancel, view -> finish()));
+        addControl(controls, Page.primary(this, R.string.save, view -> save()));
         root.addView(controls);
         setContentView(root);
+    }
+
+    private void addControl(LinearLayout controls, Button button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        params.setMargins(dp(4), 0, dp(4), 0);
+        controls.addView(button, params);
     }
 
     private void save() {

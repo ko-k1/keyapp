@@ -60,6 +60,29 @@ public final class KeyboardViewTouchTest {
         });
     }
 
+    /** The settings show a keyboard that types nowhere; its keys still move and switch panels. */
+    @Test public void withoutAListenerEveryKeyCanBePressed() {
+        onMain(() -> {
+            view.setAction(null);
+            view.setKeyFadeEnabled(true);
+            view.setCandidates(Arrays.asList(new ImeCandidate(0, "a", "", true)));
+        });
+        KeyboardMode english = KeyboardMode.initial();
+        for (KeyboardMode panel : new KeyboardMode[] {english, KeyboardMode.japaneseKana(),
+                KeyboardMode.japaneseNumbers(), english.withSymbols(true),
+                english.withClipboard(true)}) {
+            for (float y = dp(6); y < view.getHeight(); y += dp(20)) {
+                for (float x = dp(6); x < WIDTH; x += dp(20)) {
+                    onMain(() -> view.resetForInput(panel));
+                    tap(x, y);
+                    onMain(() -> view.resetForInput(panel));
+                    swipe(x, y, x, y - dp(48), 20);
+                }
+            }
+        }
+        assertTrue(action.rawTexts.isEmpty());
+    }
+
     /** Fast typing overlaps: the order of the presses counts, not that of the releases. */
     @Test public void overlappingKeysTypeOnceInTheOrderTheyWerePressed() {
         float[] q = qCenter();
