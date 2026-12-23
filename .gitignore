@@ -4,6 +4,9 @@
 .cxx/
 .externalNativeBuild/
 
+# Made by scripts/sync-source-archive.sh for sharing the source without git
+/keyapp-source.zip*
+
 # Local IDE and machine-specific files
 .idea/
 *.iml
