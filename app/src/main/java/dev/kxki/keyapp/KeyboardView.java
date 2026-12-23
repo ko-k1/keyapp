@@ -26,6 +26,7 @@ import dev.kxki.keyapp.ime.ImeCandidate;
 import dev.kxki.keyapp.kana.FlickMap;
 import dev.kxki.keyapp.keyboard.CandidateBar;
 import dev.kxki.keyapp.keyboard.CandidateBarPainter;
+import dev.kxki.keyapp.keyboard.CandidateStrip;
 import dev.kxki.keyapp.keyboard.CursorPhysics;
 import dev.kxki.keyapp.keyboard.DeleteRange;
 import dev.kxki.keyapp.keyboard.GlassPalette;
@@ -117,6 +118,7 @@ public final class KeyboardView extends View {
     private List<KeyLayout.Key> keys = Collections.emptyList();
     private boolean keysDirty = true;
     private final SparseArray<KeyPress> presses = new SparseArray<>();
+    private int pressCount;
     private final List<KeyLayout.Key> flickedKeys = new ArrayList<>(2);
     private int cursorPointer = NONE;
     private int barPointer = NONE;
@@ -552,9 +554,11 @@ public final class KeyboardView extends View {
             barPointer = id;
             barVelocity = VelocityTracker.obtain();
             barVelocity.addMovement(event);
-            KeyPress press = new KeyPress(id, true, null, x, y, event.getEventTime());
+            KeyPress press = new KeyPress(
+                    id, pressCount++, true, null, x, y, event.getEventTime());
             press.dragging = bar.stopFling();
-            if (!press.dragging) press.highlight = bar.hit(x, y).rect;
+            press.barHit = bar.hit(x, y);
+            if (!press.dragging) press.highlight = press.barHit.rect;
             presses.put(id, press);
             invalidate();
             return;
@@ -566,7 +570,7 @@ public final class KeyboardView extends View {
         int keyIndex = KeyLayout.hitTest(keys, x, y, slop, slop);
         KeyLayout.Key key = keyIndex < 0 ? null : keys.get(keyIndex);
         if (key != null && key.isInert()) key = null;
-        KeyPress press = new KeyPress(id, false, key, x, y, event.getEventTime());
+        KeyPress press = new KeyPress(id, pressCount++, false, key, x, y, event.getEventTime());
         if (mode.clipboard && key != null && key.value.startsWith(ClipboardLayout.PASTE_PREFIX)) {
             // Snapshot what the user pressed so a history update between
             // DOWN/UP cannot redirect the paste to a different entry.
@@ -745,13 +749,31 @@ public final class KeyboardView extends View {
             releaseBar(press);
             if (!press.dragging) tapBar(press);
             endBarPress();
-        } else if (!press.dragging && !press.consumed && press.key != null) {
-            performClick();
-            haptics.tap();
-            typeKey(press);
-            startFade(press.key.rect(), dp(keyRadiusDp));
+        } else if (press.wouldType()) {
+            if (!mode.clipboard) typeEarlierPresses(press);
+            type(press);
         }
         invalidate();
+    }
+
+    /** Types the keys that went down before {@code released} and are still held. */
+    private void typeEarlierPresses(KeyPress released) {
+        if (presses.size() == 0) return;
+        List<KeyPress> down = new ArrayList<>(presses.size());
+        for (int i = 0; i < presses.size(); i++) down.add(presses.valueAt(i));
+        for (KeyPress earlier : KeyPress.pressedBefore(released, down)) {
+            cancelPending(earlier);
+            earlier.consumed = true;
+            earlier.flicks = null;
+            type(earlier);
+        }
+    }
+
+    private void type(KeyPress press) {
+        performClick();
+        haptics.tap();
+        typeKey(press);
+        startFade(press.key.rect(), dp(keyRadiusDp));
     }
 
     /** What was dragged goes on at the speed of the finger. */
@@ -772,9 +794,14 @@ public final class KeyboardView extends View {
 
     private void tapBar(KeyPress press) {
         CandidateBar.Hit hit = bar.hit(press.x, press.y);
-        if (hit.target == CandidateBar.Target.NONE) return;
+        if (hit.target == CandidateBar.Target.NONE || hit.target != press.barHit.target) return;
+        ImeCandidate chosen = null;
+        if (hit.target == CandidateBar.Target.CANDIDATE) {
+            chosen = CandidateStrip.find(bar.candidates(), press.barHit.candidate);
+            if (chosen == null) return;
+        }
         performClick();
-        startFade(hit.rect, bar.pillRadius());
+        if (chosen == null || chosen == hit.candidate) startFade(hit.rect, bar.pillRadius());
         if (hit.target == CandidateBar.Target.EXPAND) {
             bar.toggleExpanded();
             cancelKeyPresses();
@@ -790,7 +817,7 @@ public final class KeyboardView extends View {
             case CANDIDATE:
                 haptics.tap();
                 bar.collapse();
-                action.onCandidate(hit.candidate.id);
+                action.onCandidate(chosen.id);
                 break;
             default:
                 break;
