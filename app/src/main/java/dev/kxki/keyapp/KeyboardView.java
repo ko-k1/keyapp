@@ -40,6 +40,7 @@ import dev.kxki.keyapp.keyboard.KeyboardMode;
 import dev.kxki.keyapp.keyboard.KeyboardSettings;
 import dev.kxki.keyapp.keyboard.KeyboardTheme;
 import dev.kxki.keyapp.keyboard.RecedingKeys;
+import dev.kxki.keyapp.keyboard.ResizeGeometry;
 import dev.kxki.keyapp.keyboard.ShiftTaps;
 import dev.kxki.keyapp.keyboard.SplitMode;
 import dev.kxki.keyapp.layout.ClipboardLayout;
@@ -285,6 +286,9 @@ public final class KeyboardView extends View {
         invalidateKeys();
         requestLayout();
     }
+
+    /** The frame to save, which may be larger than what fits this view. */
+    ResizeGeometry.Frame getWantedFrame() { return frame.wanted(); }
 
     int getKeyboardWidthDp() { return frame.widthDp(); }
     int getKeyboardHeightDp() { return frame.heightDp(); }

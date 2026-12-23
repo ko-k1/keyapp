@@ -14,6 +14,7 @@ import android.widget.TextView;
 import dev.kxki.keyapp.keyboard.GlassPalette;
 import dev.kxki.keyapp.keyboard.GlassSheet;
 import dev.kxki.keyapp.keyboard.KeyboardGeometry;
+import dev.kxki.keyapp.keyboard.ResizeGeometry;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 
 public final class KeyboardResizeActivity extends Activity {
@@ -73,11 +74,10 @@ public final class KeyboardResizeActivity extends Activity {
     }
 
     private void save() {
+        // Not the size on this screen, where the buttons take room from the keyboard.
+        ResizeGeometry.Frame frame = keyboard.getWantedFrame();
         KeyboardPrefsRepository.saveFrame(this,
-                keyboard.getKeyboardWidthDp(),
-                keyboard.getKeyboardHeightDp(),
-                keyboard.getKeyboardLeftDp(),
-                keyboard.getKeyboardBottomGapDp());
+                frame.widthDp, frame.heightDp, frame.leftDp, frame.bottomGapDp);
         finish();
     }
 
