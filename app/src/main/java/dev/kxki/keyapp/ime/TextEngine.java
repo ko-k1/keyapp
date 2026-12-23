@@ -25,6 +25,12 @@ public interface TextEngine extends AutoCloseable {
 
     void moveCursor(int horizontal, int vertical);
 
+    /**
+     * The user tapped inside the composing text, {@code position} code points
+     * from its start; the engine's cursor has to follow the editor's.
+     */
+    void placeCursor(int position);
+
     void deleteRange(DeleteRange range);
 
     void space(boolean inJapaneseMode);

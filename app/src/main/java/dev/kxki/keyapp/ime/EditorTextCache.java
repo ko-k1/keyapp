@@ -90,6 +90,9 @@ public final class EditorTextCache {
         composing = cursor;
     }
 
+    /** The user put the cursor {@code cursor} characters into our composing text. */
+    public void placedInComposing(int cursor) { composing = cursor; }
+
     /** The composing text became normal text where it is. */
     public void finishedComposing() { composing = 0; }
 
