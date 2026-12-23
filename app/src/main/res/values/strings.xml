@@ -34,6 +34,7 @@
     <string name="english_suggestions">Word suggestions</string>
     <string name="auto_correct">Correct typos with space</string>
     <string name="auto_caps">Auto-capitalize after . ? !</string>
+    <string name="double_tap_caps_lock">Double-tap shift for caps lock</string>
     <string name="double_space_period">Double-space inserts period</string>
     <string name="open_user_dictionary">User dictionary</string>
     <string name="user_dictionary_title">User dictionary</string>

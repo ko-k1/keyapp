@@ -87,6 +87,14 @@ public final class KeyboardPrefsRepository {
         preferences.edit().putBoolean(PrefsKeys.DOUBLE_SPACE_PERIOD, enabled).apply();
     }
 
+    public static boolean doubleTapCapsLockEnabled(SharedPreferences preferences) {
+        return preferences.getBoolean(PrefsKeys.DOUBLE_TAP_CAPS_LOCK, true);
+    }
+
+    public static void setDoubleTapCapsLockEnabled(SharedPreferences preferences, boolean enabled) {
+        preferences.edit().putBoolean(PrefsKeys.DOUBLE_TAP_CAPS_LOCK, enabled).apply();
+    }
+
     public static void setOnboardingDone(SharedPreferences preferences, boolean done) {
         preferences.edit().putBoolean(PrefsKeys.ONBOARDING_DONE, done).apply();
     }
@@ -226,6 +234,7 @@ public final class KeyboardPrefsRepository {
                 flickPreview(preferences, true),
                 keyFadeEnabled(preferences, true),
                 hapticEnabled(preferences, true),
+                doubleTapCapsLockEnabled(preferences),
                 splitMode(preferences),
                 splitGapPercent(preferences));
     }

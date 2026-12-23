@@ -21,18 +21,21 @@ public final class KeyboardSettings {
     public final boolean flickPreview;
     public final boolean keyFade;
     public final boolean haptics;
+    /** A double tap on shift locks caps. */
+    public final boolean doubleTapCapsLock;
     public final SplitMode splitMode;
     public final int splitGapPercent;
 
     public KeyboardSettings(int keyGapDp, int keyRadiusDp, int textScalePercent,
-            boolean flickPreview, boolean keyFade, boolean haptics, SplitMode splitMode,
-            int splitGapPercent) {
+            boolean flickPreview, boolean keyFade, boolean haptics, boolean doubleTapCapsLock,
+            SplitMode splitMode, int splitGapPercent) {
         this.keyGapDp = KeyboardGeometry.clamp(keyGapDp, 0, MAX_KEY_GAP_DP);
         this.keyRadiusDp = KeyboardGeometry.clamp(keyRadiusDp, 0, MAX_KEY_RADIUS_DP);
         this.textScalePercent = clampTextScale(textScalePercent);
         this.flickPreview = flickPreview;
         this.keyFade = keyFade;
         this.haptics = haptics;
+        this.doubleTapCapsLock = doubleTapCapsLock;
         this.splitMode = splitMode == null ? SplitMode.OFF : splitMode;
         this.splitGapPercent = SplitMode.clampGapPercent(splitGapPercent);
     }
@@ -43,7 +46,7 @@ public final class KeyboardSettings {
 
     public static KeyboardSettings defaults() {
         return new KeyboardSettings(DEFAULT_KEY_GAP_DP, DEFAULT_KEY_RADIUS_DP,
-                DEFAULT_TEXT_SCALE_PERCENT, true, true, true,
+                DEFAULT_TEXT_SCALE_PERCENT, true, true, true, true,
                 SplitMode.OFF, SplitMode.DEFAULT_GAP_PERCENT);
     }
 
@@ -53,12 +56,13 @@ public final class KeyboardSettings {
         return keyGapDp == that.keyGapDp && keyRadiusDp == that.keyRadiusDp
                 && textScalePercent == that.textScalePercent
                 && flickPreview == that.flickPreview && keyFade == that.keyFade
-                && haptics == that.haptics && splitMode == that.splitMode
+                && haptics == that.haptics && doubleTapCapsLock == that.doubleTapCapsLock
+                && splitMode == that.splitMode
                 && splitGapPercent == that.splitGapPercent;
     }
 
     @Override public int hashCode() {
         return java.util.Objects.hash(keyGapDp, keyRadiusDp, textScalePercent, flickPreview,
-                keyFade, haptics, splitMode, splitGapPercent);
+                keyFade, haptics, doubleTapCapsLock, splitMode, splitGapPercent);
     }
 }

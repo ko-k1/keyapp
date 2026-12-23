@@ -34,6 +34,7 @@ Record one row per device before judging typing quality or latency.
 - [ ] Theme setting and system dark mode switch the open keyboard; transparency slider at 0 and 100 stays readable over a white and a black app.
 - [ ] English: three suggestions follow typing; choosing one adds a space, a period after it removes the space; no suggestions in password, email and URL fields.
 - [ ] Auto-correct on: `teh` + space gives `the`, backspace restores `teh`, and it is not corrected again.
+- [ ] Double-tap shift locks caps, also right after auto-capitalization; a tap unlocks. With the setting off, two taps only switch shift on and off.
 - [ ] Text typed in private mode is never suggested later, in Japanese and in English; "Clear learned history" forgets both.
 - [ ] Select text and press backspace: the selection goes. Backspace after a family or flag emoji removes it in one press.
 - [ ] Kana panel with many candidates: swipe the strip down; the list follows the finger, springs open or shut on release, and can be caught on the way. Swipe up on the strip (or the arrow) closes it. Sideways still scrolls the strip.

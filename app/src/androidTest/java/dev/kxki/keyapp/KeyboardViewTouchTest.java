@@ -1,6 +1,7 @@
 package dev.kxki.keyapp;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
@@ -115,6 +116,17 @@ public final class KeyboardViewTouchTest {
         assertEquals(0, action.backspaces);
         tap(qCenter()[0], qCenter()[1]);
         assertEquals(Arrays.asList("q"), action.rawTexts);
+    }
+
+    @Test public void doubleTapOnShiftLocksCapsEvenAfterAutoCaps() {
+        float[] shift = thirdRowCenter(0);
+        onMain(() -> view.setShiftForAutoCaps(true));
+        tap(shift[0], shift[1]);
+        tap(shift[0], shift[1]);
+        assertTrue(view.mode().shiftLocked);
+
+        tap(shift[0], shift[1]);
+        assertFalse(view.mode().shifted);
     }
 
     @Test public void shiftHighlightTracksPressAndLongPressLock() throws Exception {

@@ -40,6 +40,7 @@ import dev.kxki.keyapp.keyboard.KeyboardMode;
 import dev.kxki.keyapp.keyboard.KeyboardSettings;
 import dev.kxki.keyapp.keyboard.KeyboardTheme;
 import dev.kxki.keyapp.keyboard.RecedingKeys;
+import dev.kxki.keyapp.keyboard.ShiftTaps;
 import dev.kxki.keyapp.keyboard.SplitMode;
 import dev.kxki.keyapp.layout.ClipboardLayout;
 
@@ -109,7 +110,7 @@ public final class KeyboardView extends View {
     private boolean composing;
     private List<String> clipboardHistory = Collections.emptyList();
     private int clipboardScroll;
-    private long lastShiftTapMs = Long.MIN_VALUE / 2;
+    private final ShiftTaps shiftTaps = new ShiftTaps();
     private boolean resizeMode;
 
     private List<KeyLayout.Key> keys = Collections.emptyList();
@@ -165,7 +166,7 @@ public final class KeyboardView extends View {
         mode = initial == null ? KeyboardMode.initial() : initial;
         composing = false;
         clipboardScroll = 0;
-        lastShiftTapMs = Long.MIN_VALUE / 2;
+        shiftTaps.reset();
         bar.reset();
         bar.setJapanese(mode.japanese);
         invalidateKeys();
@@ -214,6 +215,7 @@ public final class KeyboardView extends View {
         setFlickPreviewEnabled(value.flickPreview);
         setKeyFadeEnabled(value.keyFade);
         setHapticEnabled(value.haptics);
+        shiftTaps.setLocksCaps(value.doubleTapCapsLock);
         setSplit(value.splitMode, value.splitGapPercent);
     }
 
@@ -858,6 +860,7 @@ public final class KeyboardView extends View {
         String value = press.key.value;
         float dx = press.x - press.downX;
         float dy = press.y - press.downY;
+        if (!"#shift".equals(value)) shiftTaps.reset();
         if (KeyboardMode.isPanelKey(value)) {
             if ("#clip".equals(value)) clipboardScroll = 0;
             setMode(mode.onPanelKey(value));
@@ -872,7 +875,7 @@ public final class KeyboardView extends View {
                 action.onEnter();
                 return;
             case "#shift":
-                tapShift();
+                tapShift(press);
                 return;
             case "#clear":
                 action.onClipboardClear();
@@ -912,16 +915,9 @@ public final class KeyboardView extends View {
     }
 
     /** Tap toggles shift; a quick second tap on the English panel locks caps. */
-    private void tapShift() {
-        long now = SystemClock.uptimeMillis();
-        boolean doubleTap = now - lastShiftTapMs <= ViewConfiguration.getDoubleTapTimeout();
-        if (doubleTap && mode.isEnglishPanel() && mode.shifted && !mode.shiftLocked) {
-            setMode(mode.withShift(true, true));
-            lastShiftTapMs = Long.MIN_VALUE / 2;
-        } else {
-            setMode(mode.toggledShift());
-            lastShiftTapMs = now;
-        }
+    private void tapShift(KeyPress press) {
+        setMode(shiftTaps.tap(mode, press.downTime, SystemClock.uptimeMillis(),
+                ViewConfiguration.getDoubleTapTimeout()));
         if (action != null && mode.isEnglishPanel()) action.onShiftChanged();
     }
 

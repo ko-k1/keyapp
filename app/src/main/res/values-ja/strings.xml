@@ -35,6 +35,7 @@
     <string name="english_suggestions">英単語の候補を表示</string>
     <string name="auto_correct">スペースで入力ミスを自動修正</string>
     <string name="auto_caps">. ? ! の後で自動大文字化</string>
+    <string name="double_tap_caps_lock">シフト2回タップで大文字固定</string>
     <string name="double_space_period">スペース2回でピリオド入力</string>
     <string name="open_user_dictionary">単語辞書</string>
     <string name="user_dictionary_title">単語辞書</string>

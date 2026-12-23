@@ -74,6 +74,9 @@ public final class SettingsActivity extends Activity {
                 KeyboardPrefsRepository::setAutoCorrectEnabled);
         addSwitch(R.string.auto_caps, KeyboardPrefsRepository.autoCapsEnabled(preferences, false),
                 KeyboardPrefsRepository::setAutoCapsEnabled);
+        addSwitch(R.string.double_tap_caps_lock,
+                KeyboardPrefsRepository.doubleTapCapsLockEnabled(preferences),
+                KeyboardPrefsRepository::setDoubleTapCapsLockEnabled);
         addSwitch(R.string.double_space_period,
                 KeyboardPrefsRepository.doubleSpacePeriodEnabled(preferences, true),
                 KeyboardPrefsRepository::setDoubleSpacePeriodEnabled);

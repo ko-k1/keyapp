@@ -18,6 +18,7 @@ public final class KeyPress {
     public final KeyLayout.Key key;
     public final float downX;
     public final float downY;
+    public final long downTime;
     public float x;
     public float y;
     /** Position up to which scrolling was applied. */
@@ -56,6 +57,7 @@ public final class KeyPress {
         this.key = key;
         this.downX = x;
         this.downY = y;
+        this.downTime = eventTime;
         this.x = x;
         this.y = y;
         this.scrolledX = x;

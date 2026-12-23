@@ -13,6 +13,7 @@ public final class PrefsKeys {
     public static final String ONBOARDING_DONE = "onboarding_done";
     public static final String AUTO_CAPS = "auto_caps";
     public static final String DOUBLE_SPACE_PERIOD = "double_space_period";
+    public static final String DOUBLE_TAP_CAPS_LOCK = "double_tap_caps_lock";
     public static final String SPLIT_MODE = "split_mode";
     public static final String SPLIT_GAP_PERCENT = "split_gap_percent";
     public static final String THEME = "theme";
