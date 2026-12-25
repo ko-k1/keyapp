@@ -105,13 +105,16 @@ public final class KeyFadeTracker {
         List<FadeFrame> out = new ArrayList<>(entries.size());
         if (durationMs <= 0) return out;
         for (Entry entry : entries) {
-            float progress = (float) (nowMs - entry.startMs) / durationMs;
-            if (progress < 0f) progress = 0f;
+            float progress = progress(entry, nowMs);
             if (progress >= 1f) continue;
             out.add(new FadeFrame(entry.left, entry.top, entry.right, entry.bottom,
                     entry.radiusPx, progress));
         }
         return out;
+    }
+
+    private float progress(Entry entry, long nowMs) {
+        return KeyboardGeometry.clamp((float) (nowMs - entry.startMs) / durationMs, 0f, 1f);
     }
 
     /**
@@ -126,8 +129,7 @@ public final class KeyFadeTracker {
             Entry entry = newestFirst.next();
             if (entry.left == left && entry.top == top
                     && entry.right == right && entry.bottom == bottom) {
-                float progress = (float) (nowMs - entry.startMs) / durationMs;
-                return Math.min(1f, Math.max(0f, progress));
+                return progress(entry, nowMs);
             }
         }
         return 1f;

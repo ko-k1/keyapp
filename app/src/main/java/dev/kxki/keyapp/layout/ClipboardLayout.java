@@ -8,8 +8,6 @@ import java.util.List;
 
 /** Clipboard history panel. Rows are lists, so they never split. */
 public final class ClipboardLayout implements KeyboardLayoutProvider {
-    public static final String PASTE_PREFIX = "#clipboard:";
-
     @Override public KeyboardLayoutId id() { return KeyboardLayoutId.CLIPBOARD; }
 
     @Override public List<RowSpec> rows(KeyLayout.Input in) {
@@ -25,7 +23,7 @@ public final class ClipboardLayout implements KeyboardLayoutProvider {
             int index = in.clipboardScroll + row;
             rows.add(RowSpec.of(KeySpec.key(
                     ClipboardLogic.clipboardLabel(in.clipboardHistory.get(index)),
-                    PASTE_PREFIX + index)));
+                    ClipboardLogic.PASTE_PREFIX + index)));
         }
         return rows;
     }

@@ -33,7 +33,7 @@ public enum SplitMode {
     }
 
     public static int clampGapPercent(int percent) {
-        return Math.max(MIN_GAP_PERCENT, Math.min(MAX_GAP_PERCENT, percent));
+        return KeyboardGeometry.clamp(percent, MIN_GAP_PERCENT, MAX_GAP_PERCENT);
     }
 
     /** Gap between halves in dp for a keyboard of the given width. */

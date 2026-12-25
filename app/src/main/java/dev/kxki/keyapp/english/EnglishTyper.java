@@ -56,8 +56,11 @@ public final class EnglishTyper {
     private EnglishPredictor.Result shown = EnglishPredictor.Result.EMPTY;
     /** The space before the cursor came with a picked word. */
     private boolean spaceIsOurs;
-    /** The cursor was placed inside a word, where replacing its start would be wrong. */
-    private boolean insideWord;
+    /**
+     * The cursor was placed inside a word, where replacing its start would be wrong.
+     * Null until somebody needs to know, because that is a question to the app.
+     */
+    private Boolean insideWord;
     /** The word before the cursor was learned when it was picked or ended; once is enough. */
     private boolean wordLearned;
     private long lastSpaceMs = NEVER;
@@ -73,9 +76,7 @@ public final class EnglishTyper {
 
     public void start(Options options) {
         this.options = options;
-        forgetTransientState();
-        insideWord = false;
-        wordLearned = false;
+        forgetPlace();
         clear();
         if (options.suggestions) suggester.warmUp();
     }
@@ -91,8 +92,7 @@ public final class EnglishTyper {
     public void type(String text) {
         InputConnection connection = host.connection();
         if (connection == null || text.isEmpty()) return;
-        boolean letter = text.length() == 1 && (WordContext.isWordLetter(text.charAt(0))
-                || WordContext.isApostrophe(text.charAt(0)));
+        boolean letter = text.length() == 1 && endsInWord(text);
         boolean swallowSpace = spaceIsOurs && text.length() == 1
                 && ATTACHING.indexOf(text.charAt(0)) >= 0;
         forgetTransientState();
@@ -205,23 +205,30 @@ public final class EnglishTyper {
 
     /** Text or cursor changed in a way this class did not cause. */
     public void onEditorMoved() {
+        forgetPlace();
+        refresh();
+    }
+
+    private void forgetPlace() {
         forgetTransientState();
-        InputConnection connection = host.connection();
-        insideWord = false;
+        insideWord = null;
         wordLearned = false;
-        if (options.suggestions && host.isLatinPanel() && connection != null) {
+    }
+
+    private boolean isInsideWord(InputConnection connection) {
+        if (insideWord == null) {
             CharSequence after = connection.getTextAfterCursor(1, 0);
             insideWord = after != null && after.length() > 0
                     && WordContext.isWordLetter(after.charAt(0));
         }
-        refresh();
+        return insideWord;
     }
 
     /** Recomputes suggestions, for example after shift was pressed. */
     public void refresh() {
         InputConnection connection = host.connection();
-        if (!options.suggestions || !host.isLatinPanel() || insideWord || cache.hasSelection()
-                || connection == null || !cache.isKnown(connection)) {
+        if (!options.suggestions || !host.isLatinPanel() || cache.hasSelection()
+                || connection == null || isInsideWord(connection) || !cache.isKnown(connection)) {
             clear();
             return;
         }
@@ -283,7 +290,8 @@ public final class EnglishTyper {
 
     /** Replaces the finished word when it is almost certainly a typo. */
     private boolean correct(InputConnection connection, String separator) {
-        if (!options.autoCorrect || shown.correction == null || insideWord) return false;
+        if (!options.autoCorrect || shown.correction == null) return false;
+        if (isInsideWord(connection)) return false;
         if (!separator.equals(" ") && ATTACHING.indexOf(separator) < 0) return false;
         CharSequence before = cache.before(connection);
         String typed = shownFor.typed;
@@ -302,8 +310,9 @@ public final class EnglishTyper {
 
     /** A separator is about to follow the word before the cursor. */
     private void finishWord(InputConnection connection) {
-        if (options.isPrivate || !options.suggestions || insideWord || wordLearned) return;
+        if (options.isPrivate || !options.suggestions || wordLearned) return;
         if (cache.hasSelection()) return; // the word may reach into what is replaced
+        if (isInsideWord(connection)) return;
         WordContext context = WordContext.before(cache.before(connection));
         if (context.typed == null || context.typed.isEmpty()) return;
         suggester.learn(context.newer, context.typed);

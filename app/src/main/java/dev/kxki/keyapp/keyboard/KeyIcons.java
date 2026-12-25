@@ -96,13 +96,17 @@ public enum KeyIcons {
             paint.setStyle(Paint.Style.FILL);
             canvas.drawPath(solid, paint);
         }
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        canvas.drawPath(outline, paint);
+        stroke(canvas, paint, outline, STROKE);
         canvas.restore();
         paint.setStyle(style);
+    }
+
+    private static void stroke(Canvas canvas, Paint paint, Path path, float width) {
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(width);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        canvas.drawPath(path, paint);
     }
 
     /**
@@ -118,11 +122,7 @@ public enum KeyIcons {
         path.lineTo(x, y + bend);
         path.lineTo(x + 6f * unit, y - bend);
         Paint.Style style = paint.getStyle();
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(STROKE * unit);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
-        canvas.drawPath(path, paint);
+        stroke(canvas, paint, path, STROKE * unit);
         paint.setStyle(style);
     }
 }

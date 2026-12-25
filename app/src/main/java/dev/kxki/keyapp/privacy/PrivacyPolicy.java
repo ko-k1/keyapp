@@ -1,18 +1,13 @@
 package dev.kxki.keyapp.privacy;
 
 import android.content.ClipDescription;
-import android.text.InputType;
 import android.view.inputmethod.EditorInfo;
 
-import dev.kxki.keyapp.ClipboardLogic;
+import dev.kxki.keyapp.keyboard.EditorProfile;
 
 /** Centralizes private-mode and clipboard-sensitivity decisions. */
 public final class PrivacyPolicy {
     private PrivacyPolicy() {}
-
-    public static boolean shouldBlockCapture(boolean forcedPrivate, boolean manualPrivate) {
-        return ClipboardLogic.shouldBlockCapture(forcedPrivate, manualPrivate);
-    }
 
     public static boolean isSensitiveClip(ClipDescription description) {
         if (description == null || description.getExtras() == null) return false;
@@ -35,14 +30,6 @@ public final class PrivacyPolicy {
     /** Pure input-type check without Android objects, so it stays unit-testable. */
     public static boolean isSensitive(int inputType, int imeOptions) {
         if ((imeOptions & EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0) return true;
-        int inputClass = inputType & InputType.TYPE_MASK_CLASS;
-        int variation = inputType & InputType.TYPE_MASK_VARIATION;
-        if (inputClass == InputType.TYPE_CLASS_NUMBER) {
-            return variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
-        }
-        if (inputClass != InputType.TYPE_CLASS_TEXT) return false;
-        return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
-                || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+        return EditorProfile.classify(inputType) == EditorProfile.Kind.PASSWORD;
     }
 }

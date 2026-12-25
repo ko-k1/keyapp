@@ -11,13 +11,15 @@ public final class KeyboardFrame {
     /** "As much as there is": no width was configured or measured yet. */
     public static final int UNBOUNDED = Integer.MAX_VALUE;
     public static final int DEFAULT_HEIGHT_DP = 300;
+    /** Before the user has resized anything. */
+    public static final ResizeGeometry.Frame DEFAULT =
+            new ResizeGeometry.Frame(UNBOUNDED, DEFAULT_HEIGHT_DP, 0, 0);
     private static final float RESIZE_SLOP_DP = 28f;
 
     private final float density;
-    private ResizeGeometry.Frame wanted =
-            new ResizeGeometry.Frame(UNBOUNDED, DEFAULT_HEIGHT_DP, 0, 0);
-    private int widthDp = UNBOUNDED;
-    private int heightDp = DEFAULT_HEIGHT_DP;
+    private ResizeGeometry.Frame wanted = DEFAULT;
+    private int widthDp = DEFAULT.widthDp;
+    private int heightDp = DEFAULT.heightDp;
     private int leftDp;
     private int bottomGapDp;
     private int availableWidthDp = UNBOUNDED;

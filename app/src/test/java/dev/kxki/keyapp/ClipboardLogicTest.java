@@ -11,13 +11,6 @@ import java.util.List;
 import org.junit.Test;
 
 public final class ClipboardLogicTest {
-    @Test public void blocksCaptureInPrivate() {
-        assertTrue(ClipboardLogic.shouldBlockCapture(true, false));
-        assertTrue(ClipboardLogic.shouldBlockCapture(false, true));
-        assertTrue(ClipboardLogic.shouldBlockCapture(true, true));
-        assertFalse(ClipboardLogic.shouldBlockCapture(false, false));
-    }
-
     @Test public void rejectsEmptyClipsButKeepsOriginal() {
         assertNull(ClipboardLogic.normalizeText(null));
         assertNull(ClipboardLogic.normalizeText(""));

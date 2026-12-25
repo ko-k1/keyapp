@@ -7,7 +7,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import dev.kxki.keyapp.ClipboardLogic;
-import dev.kxki.keyapp.prefs.PrefsKeys;
+import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 import dev.kxki.keyapp.privacy.PrivacyPolicy;
 
 import java.util.ArrayList;
@@ -127,7 +127,8 @@ public final class ClipboardCaptureController {
         ClipDescription description = clip.getDescription();
         if (PrivacyPolicy.isSensitiveClip(description)) return;
         if (!PrivacyPolicy.hasTextMime(description)) return;
-        boolean changed = false;
+        List<String> oldHistory = new ArrayList<>(history);
+        Map<String, Long> oldTimes = new HashMap<>(copiedAt);
         for (int i = clip.getItemCount() - 1; i >= 0; i--) {
             CharSequence value;
             try {
@@ -137,16 +138,11 @@ public final class ClipboardCaptureController {
             }
             String text = ClipboardLogic.normalizeText(value == null ? "" : value.toString());
             if (text == null) continue;
-            changed |= remember(text, time != 0 ? time : copiedAt.getOrDefault(text, now));
+            ClipboardLogic.mergeItem(history, text);
+            // Copying a text again makes it last longer.
+            copiedAt.put(text, time != 0 ? time : copiedAt.getOrDefault(text, now));
         }
-        if (changed) publish();
-    }
-
-    /** Returns whether that is news; copying a text again makes it last longer. */
-    private boolean remember(String text, long time) {
-        boolean moved = ClipboardLogic.mergeItem(history, text);
-        Long previous = copiedAt.put(text, time);
-        return moved || previous == null || previous != time;
+        if (!history.equals(oldHistory) || !copiedAt.equals(oldTimes)) publish();
     }
 
     private void dropExpired() {
@@ -170,7 +166,7 @@ public final class ClipboardCaptureController {
     }
 
     private SharedPreferences prefs() {
-        return context.getSharedPreferences(PrefsKeys.PREFERENCES, Context.MODE_PRIVATE);
+        return KeyboardPrefsRepository.prefs(context);
     }
 
     private void save() {

@@ -46,11 +46,11 @@ public final class MozcAssetInstaller {
         if (!REVISION.equals(properties.getProperty("mozc.revision"))) {
             throw new IOException("Unexpected Mozc revision");
         }
-        String expectedHash = properties.getProperty("data.sha256", "").toLowerCase(Locale.ROOT);
-        String expectedVersion = properties.getProperty("data.version", "");
-        if (!expectedHash.matches("[0-9a-f]{64}") || expectedVersion.isEmpty()) {
+        if (!namesData(properties)) {
             throw new IOException("Mozc prebuilts have not been installed");
         }
+        String expectedHash = dataHash(properties);
+        String expectedVersion = dataVersion(properties);
 
         File root = new File(context.getNoBackupFilesDir(), "mozc");
         File profile = new File(root, "profile");
@@ -93,13 +93,9 @@ public final class MozcAssetInstaller {
     public static String bundledAssetStatus(Context context) {
         try {
             Properties properties = loadManifest(context.getAssets());
-            String hash = properties.getProperty("data.sha256", "");
-            String version = properties.getProperty("data.version", "");
-            if (!hash.matches("[0-9a-f]{64}") || version.isEmpty()) {
-                return "Mozc assets not installed";
-            }
+            if (!namesData(properties)) return "Mozc assets not installed";
             try (InputStream ignored = context.getAssets().open(DATA)) {
-                return "Offline Mozc data " + version;
+                return "Offline Mozc data " + dataVersion(properties);
             }
         } catch (IOException exception) {
             return "Mozc assets not installed";
@@ -142,6 +138,19 @@ public final class MozcAssetInstaller {
         Properties properties = new Properties();
         try (InputStream input = manager.open(MANIFEST)) { properties.load(input); }
         return properties;
+    }
+
+    /** False in a checkout where the data was never built. */
+    private static boolean namesData(Properties manifest) {
+        return dataHash(manifest).matches("[0-9a-f]{64}") && !dataVersion(manifest).isEmpty();
+    }
+
+    private static String dataHash(Properties manifest) {
+        return manifest.getProperty("data.sha256", "").toLowerCase(Locale.ROOT);
+    }
+
+    private static String dataVersion(Properties manifest) {
+        return manifest.getProperty("data.version", "");
     }
 
     static String sha256(File file) throws IOException {

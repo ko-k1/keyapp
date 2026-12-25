@@ -8,7 +8,6 @@ import android.view.Gravity;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -17,10 +16,11 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 
-import dev.kxki.keyapp.prefs.PrefsKeys;
+import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 import dev.kxki.keyapp.ui.Page;
 import dev.kxki.keyapp.userdict.UserDictionaryEntry;
 import dev.kxki.keyapp.userdict.UserDictionaryRepository;
+import dev.kxki.keyapp.userdict.UserDictionaryRepository.Registration;
 
 /**
  * Local-only user dictionary: register reading to word pairs, list, delete.
@@ -40,7 +40,7 @@ public final class UserDictionaryActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        preferences = getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
+        preferences = KeyboardPrefsRepository.prefs(this);
 
         page = new Page(this);
         page.title(R.string.user_dictionary_title, R.string.user_dictionary_description);
@@ -52,10 +52,7 @@ public final class UserDictionaryActivity extends Activity {
         page.button(R.string.register_word, view -> registerFromInputs());
         count = page.section(0);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
-        scroll.addView(page.view());
-        setContentView(scroll);
+        setContentView(page.view());
     }
 
     @Override protected void onResume() {
@@ -66,27 +63,19 @@ public final class UserDictionaryActivity extends Activity {
     private void registerFromInputs() {
         String reading = readingInput.getText().toString().trim();
         String word = wordInput.getText().toString().trim();
-        String error = UserDictionaryRepository.validate(reading, word);
-        if (error != null) {
-            Toast.makeText(this, R.string.invalid_entry, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        if (UserDictionaryRepository.contains(preferences, reading, word)) {
-            Toast.makeText(this, R.string.word_exists, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        List<UserDictionaryEntry> current = UserDictionaryRepository.loadAll(preferences);
-        if (current.size() >= UserDictionaryRepository.MAX_ENTRIES) {
-            Toast.makeText(this, R.string.dictionary_full, Toast.LENGTH_SHORT).show();
-            return;
-        }
-        boolean added = UserDictionaryRepository.add(preferences, reading, word);
-        Toast.makeText(this,
-                added ? R.string.word_registered : R.string.invalid_entry,
-                Toast.LENGTH_SHORT).show();
-        if (added) {
-            wordInput.setText("");
-            reload();
+        Registration result = UserDictionaryRepository.add(preferences, reading, word);
+        Toast.makeText(this, message(result), Toast.LENGTH_SHORT).show();
+        if (result != Registration.ADDED) return;
+        wordInput.setText("");
+        reload();
+    }
+
+    private static int message(Registration result) {
+        switch (result) {
+            case ADDED: return R.string.word_registered;
+            case EXISTS: return R.string.word_exists;
+            case FULL: return R.string.dictionary_full;
+            default: return R.string.invalid_entry;
         }
     }
 

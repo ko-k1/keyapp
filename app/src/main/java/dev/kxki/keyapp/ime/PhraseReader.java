@@ -69,11 +69,7 @@ public final class PhraseReader {
         if (sessionId == 0 && !open()) return null;
         return output(input(ProtoCommands.Input.CommandType.SEND_KEY)
                 .setRequestSuggestion(withSuggestions)
-                .setKey(ProtoCommands.KeyEvent.newBuilder()
-                        .setKeyString(reading)
-                        .setInputStyle(ProtoCommands.KeyEvent.InputStyle.AS_IS)
-                        .setMode(ProtoCommands.CompositionMode.HIRAGANA)
-                        .setActivated(true)));
+                .setKey(SessionManager.kanaKey(reading)));
     }
 
     private boolean open() {
@@ -81,9 +77,7 @@ public final class PhraseReader {
                 output(sessions.input(ProtoCommands.Input.CommandType.CREATE_SESSION).clearId());
         if (created == null || created.getId() == 0) return false;
         sessionId = created.getId();
-        return send(ProtoCommands.SessionCommand.newBuilder()
-                .setType(ProtoCommands.SessionCommand.CommandType.TURN_ON_IME)
-                .setCompositionMode(ProtoCommands.CompositionMode.HIRAGANA)) != null;
+        return send(SessionManager.turnOn()) != null;
     }
 
     private void clear() {

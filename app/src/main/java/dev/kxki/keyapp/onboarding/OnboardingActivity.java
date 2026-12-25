@@ -6,7 +6,6 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
-import android.widget.ScrollView;
 
 import dev.kxki.keyapp.KeyboardResizeActivity;
 import dev.kxki.keyapp.R;
@@ -42,16 +41,13 @@ public final class OnboardingActivity extends Activity {
                 startActivity(new Intent(this, KeyboardResizeActivity.class)));
 
         page.button(R.string.onboarding_done, view -> {
-            KeyboardPrefsRepository.setOnboardingDone(
+            KeyboardPrefsRepository.ONBOARDING_DONE.set(
                     KeyboardPrefsRepository.prefs(this), true);
             startActivity(new Intent(this, SettingsActivity.class));
             finish();
         });
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
-        scroll.addView(page.view());
-        setContentView(scroll);
+        setContentView(page.view());
     }
 
     @Override protected void onResume() {

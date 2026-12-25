@@ -83,7 +83,7 @@ public final class EditorProfile {
         return kind != Kind.RAW;
     }
 
-    static Kind classify(int inputType) {
+    public static Kind classify(int inputType) {
         int inputClass = inputType & TYPE_MASK_CLASS;
         int variation = inputType & TYPE_MASK_VARIATION;
         switch (inputClass) {

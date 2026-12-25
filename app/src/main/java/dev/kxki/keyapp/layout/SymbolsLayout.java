@@ -2,7 +2,7 @@ package dev.kxki.keyapp.layout;
 
 import dev.kxki.keyapp.keyboard.KeyLayout;
 
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /** Symbols panel (both shift layers); split mirrors QWERTY's natural stagger. */
@@ -21,23 +21,12 @@ public final class SymbolsLayout implements KeyboardLayoutProvider {
         KeySpec[] first = KeySpec.chars(shifted ? "~`|^_=\\/[]" : "1234567890");
         KeySpec[] second = KeySpec.chars(shifted ? "{}<>€£¥©®™" : "@#$%&*-+()");
         KeySpec[] third = KeySpec.chars(shifted ? "•√π÷×°¶" : ",?!'\":;");
-        KeySpec shift = KeySpec.key(shifted ? "⇪" : "⇧", "#shift");
-        KeySpec delete = KeySpec.key("⌫", "#del");
-        List<RowSpec> rows = new ArrayList<>(4);
-        if (in.split) {
-            // Both upper rows have ten keys, so they line up like QWERTY's top row.
-            rows.add(Rows.splitTopRow(first));
-            rows.add(Rows.splitTopRow(second));
-            rows.add(Rows.splitShiftRow(shift, third, delete));
-        } else {
-            rows.add(RowSpec.of(first));
-            rows.add(RowSpec.of(second));
-            rows.add(RowSpec.of(Rows.concat(new KeySpec[]{shift}, third, new KeySpec[]{delete})));
-        }
-        rows.add(Rows.spaceRow(in.split,
-                KeySpec.key("ABC", "#abc"), KeySpec.key("clip", "#clip"),
-                KeySpec.key(".", "."),
-                KeySpec.key(Rows.enterLabel(in.enterLabel, Rows.DEFAULT_ENTER_QWERTY), "#enter")));
-        return rows;
+        return Arrays.asList(
+                // Both upper rows have ten keys, so they line up like QWERTY's top row.
+                Rows.topRow(in.split, first),
+                Rows.topRow(in.split, second),
+                Rows.shiftRow(in.split, shifted, third),
+                Rows.spaceRow(in, KeySpec.key("ABC", "#abc"), KeySpec.key("clip", "#clip"),
+                        KeySpec.key(".", ".")));
     }
 }

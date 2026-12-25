@@ -134,12 +134,13 @@ public final class EditorTextCache {
     /**
      * Takes a selection report from the editor. Reports arrive late and may
      * still describe an earlier one of our edits, so any position between the
-     * last report and the expected one is ours.
+     * last report and the expected one is ours. None of our edits leaves a
+     * selection, so when one ends without an edit somebody else moved the cursor.
      *
      * @return true when something else moved the cursor
      */
     public boolean onSelectionChanged(int start, int end) {
-        boolean ours = start == end && expected != UNKNOWN
+        boolean ours = start == end && !selection && expected != UNKNOWN
                 && start >= Math.min(reported, expected) && start <= Math.max(reported, expected);
         reported = start;
         if (ours) return false;

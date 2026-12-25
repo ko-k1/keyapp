@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -126,12 +125,8 @@ public final class JapaneseImeController implements TextEngine {
         this.userDictionary = new SharedPreferencesUserDictionary(context);
         SharedPreferences preferences = KeyboardPrefsRepository.prefs(context);
         this.ranker = new MitsumeRanker(context,
-                () -> KeyboardPrefsRepository.betterSentencesEnabled(preferences));
-        this.ownedExecutor = Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "KeyApp-Mozc");
-            thread.setDaemon(true);
-            return thread;
-        });
+                () -> KeyboardPrefsRepository.BETTER_SENTENCES.get(preferences));
+        this.ownedExecutor = WorkerThread.named("KeyApp-Mozc");
         this.serial = ownedExecutor;
         this.callbacks = new Handler(Looper.getMainLooper())::post;
     }
@@ -269,7 +264,7 @@ public final class JapaneseImeController implements TextEngine {
             String changed = KanaTable.transformBeforeCursor(composition.reading(), cursor);
             if (cursor == 0 || changed.equals(composition.reading())) return;
             composition.setKana(changed, cursor);
-            if (ensureSession()) restoreReading(); else showComposition();
+            showReading();
         });
     }
 
@@ -291,10 +286,8 @@ public final class JapaneseImeController implements TextEngine {
             if (composition.isEmpty()) {
                 clearAll();
                 emitFinish();
-            } else if (ensureSession()) {
-                restoreReading();
             } else {
-                showComposition();
+                showReading();
             }
         });
     }
@@ -601,6 +594,11 @@ public final class JapaneseImeController implements TextEngine {
         return sessions.ensureSession(stepToken, privateMode, this::userWords);
     }
 
+    /** After a change to the reading that did not go through the engine. */
+    private void showReading() {
+        if (ensureSession()) restoreReading(); else showComposition();
+    }
+
     /** Gives the engine the whole reading again and puts its cursor back. */
     private void restoreReading() {
         int cursor = composition.readingCursor();
@@ -803,15 +801,9 @@ public final class JapaneseImeController implements TextEngine {
         if (userWords.isEmpty()) return engine;
         List<ImeCandidate> result = new ArrayList<>(engine);
         for (ImeCandidate word : userWords) {
-            int index = 0;
-            while (index < engine.size() && !engine.get(index).value.equals(word.value)) index++;
-            if (index == engine.size()) {
-                result.add(word);
-            } else {
-                ImeCandidate same = engine.get(index);
-                result.set(index,
-                        new ImeCandidate(same.id, same.value, word.label, same.focused));
-            }
+            int index = indexOf(engine, word.value);
+            if (index < 0) result.add(word);
+            else result.set(index, labelled(engine.get(index), word.label));
         }
         return result;
     }
@@ -825,17 +817,15 @@ public final class JapaneseImeController implements TextEngine {
         List<ImeCandidate> rest = new ArrayList<>(engine);
         List<ImeCandidate> merged = new ArrayList<>(userWords.size() + engine.size());
         for (ImeCandidate word : userWords) {
-            ImeCandidate lead = word;
-            for (int i = 0; i < rest.size(); i++) {
-                ImeCandidate candidate = rest.get(i);
-                if (!candidate.value.equals(word.value)) continue;
-                lead = new ImeCandidate(candidate.id, word.value, word.label, candidate.focused);
-                rest.remove(i);
-                break;
-            }
-            merged.add(lead);
+            int index = indexOf(rest, word.value);
+            merged.add(index < 0 ? word : labelled(rest.remove(index), word.label));
         }
         merged.addAll(rest);
         return merged;
+    }
+
+    /** Mozc's candidate, marked as one that the user registered too. */
+    private static ImeCandidate labelled(ImeCandidate engines, String label) {
+        return new ImeCandidate(engines.id, engines.value, label, engines.focused);
     }
 }

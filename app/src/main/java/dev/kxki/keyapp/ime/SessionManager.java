@@ -85,9 +85,7 @@ public final class SessionManager {
         ProtoCommands.Command created = evaluate(input(ProtoCommands.Input.CommandType.CREATE_SESSION));
         if (!succeeded(created) || created.getOutput().getId() == 0) return false;
         sessionId = created.getOutput().getId();
-        ProtoCommands.Command turnedOn = send(ProtoCommands.SessionCommand.newBuilder()
-                .setType(ProtoCommands.SessionCommand.CommandType.TURN_ON_IME)
-                .setCompositionMode(ProtoCommands.CompositionMode.HIRAGANA));
+        ProtoCommands.Command turnedOn = send(turnOn());
         if (!succeeded(turnedOn)) sessionId = 0;
         return isActive();
     }
@@ -123,11 +121,7 @@ public final class SessionManager {
     // ---------------------------------------------------------------- commands
 
     public ProtoCommands.Command insert(String kana) {
-        return sendKey(ProtoCommands.KeyEvent.newBuilder()
-                .setKeyString(kana)
-                .setInputStyle(ProtoCommands.KeyEvent.InputStyle.AS_IS)
-                .setMode(ProtoCommands.CompositionMode.HIRAGANA)
-                .setActivated(true));
+        return sendKey(kanaKey(kana));
     }
 
     public ProtoCommands.Command press(ProtoCommands.KeyEvent.SpecialKey key) {
@@ -246,6 +240,23 @@ public final class SessionManager {
                 .setDecoderExperimentParams(ProtoCommands.DecoderExperimentParams.newBuilder()
                         .setParticleOmissionTransitionCostBonus(LEFT_OUT_PARTICLE_BONUS))
                 .build();
+    }
+
+    // ---------------------------------- commands that PhraseReader sends as well
+
+    static ProtoCommands.SessionCommand.Builder turnOn() {
+        return ProtoCommands.SessionCommand.newBuilder()
+                .setType(ProtoCommands.SessionCommand.CommandType.TURN_ON_IME)
+                .setCompositionMode(ProtoCommands.CompositionMode.HIRAGANA);
+    }
+
+    /** Any number of kana as one key. */
+    static ProtoCommands.KeyEvent.Builder kanaKey(String kana) {
+        return ProtoCommands.KeyEvent.newBuilder()
+                .setKeyString(kana)
+                .setInputStyle(ProtoCommands.KeyEvent.InputStyle.AS_IS)
+                .setMode(ProtoCommands.CompositionMode.HIRAGANA)
+                .setActivated(true);
     }
 
     // --------------------------------------------------------------- transport

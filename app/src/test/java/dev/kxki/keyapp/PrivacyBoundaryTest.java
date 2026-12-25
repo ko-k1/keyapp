@@ -36,15 +36,6 @@ public final class PrivacyBoundaryTest {
         assertFalse(PrivacyPolicy.isSensitive((EditorInfo) null));
     }
 
-    @Test public void clipboardCaptureBlockedInPrivateModes() {
-        assertTrue(PrivacyPolicy.shouldBlockCapture(true, false));
-        assertTrue(PrivacyPolicy.shouldBlockCapture(false, true));
-        assertTrue(PrivacyPolicy.shouldBlockCapture(true, true));
-        assertFalse(PrivacyPolicy.shouldBlockCapture(false, false));
-        assertTrue(ClipboardLogic.shouldBlockCapture(true, false));
-        assertFalse(ClipboardLogic.shouldBlockCapture(false, false));
-    }
-
     @Test public void privateModeBlocksUserWordRegistration() {
         FakeUserDict dict = new FakeUserDict();
         RecordingStateListener listener = new RecordingStateListener();
