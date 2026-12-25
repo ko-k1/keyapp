@@ -26,9 +26,6 @@ import java.util.function.LongSupplier;
  */
 final class MozcEngine implements ImeTransport {
     static final String REVISION = MozcAssetInstaller.REVISION;
-    /** The wait after the first failed set-up; every further failure doubles it. */
-    static final long FIRST_WAIT_NANOS = 2_000_000_000L;
-    static final long LONGEST_WAIT_NANOS = 60_000_000_000L;
 
     /** {@link NativeMozc}, or what stands for it in a test. */
     interface Mozc {
@@ -38,14 +35,11 @@ final class MozcEngine implements ImeTransport {
     }
 
     private final Mozc mozc;
-    private final LongSupplier nanoTime;
+    private final RetryDelay retry;
     private boolean available;
     private String error = "Mozc has not been initialized";
     /** Null until the set-up has succeeded, which is needed only once. */
     private UserDictionaryFile userDictionary;
-    private long failedAt;
-    /** 0 before the first failure. */
-    private long waitNanos;
 
     MozcEngine(Context context) {
         this(new Mozc() {
@@ -63,7 +57,7 @@ final class MozcEngine implements ImeTransport {
 
     MozcEngine(Mozc mozc, LongSupplier nanoTime) {
         this.mozc = mozc;
-        this.nanoTime = nanoTime;
+        this.retry = new RetryDelay(nanoTime);
     }
 
     @Override public synchronized boolean open() {
@@ -79,15 +73,13 @@ final class MozcEngine implements ImeTransport {
      * every key, so a failure that lasts must not cost that each time.
      */
     private boolean setUp() {
-        if (waitNanos != 0 && nanoTime.getAsLong() - failedAt < waitNanos) return false;
+        if (!retry.isOver()) return false;
         try {
             userDictionary = new UserDictionaryFile(mozc.start());
             return true;
         } catch (IOException | LinkageError | RuntimeException exception) {
             error = describe(exception);
-            failedAt = nanoTime.getAsLong();
-            waitNanos = waitNanos == 0
-                    ? FIRST_WAIT_NANOS : Math.min(2 * waitNanos, LONGEST_WAIT_NANOS);
+            retry.onFailure();
             return false;
         }
     }

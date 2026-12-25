@@ -5,6 +5,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.res.AssetManager;
 
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** KAI-16 with the bundled engine, dictionary and language model. */
 @RunWith(AndroidJUnit4.class)
@@ -39,14 +42,23 @@ public final class RankedConversionTest {
     private volatile boolean isWanted = true;
 
     @Before public void openPrivateField() throws Exception {
-        Context context = ApplicationProvider.getApplicationContext();
-        MozcEngine engine = new MozcEngine(context);
+        openPrivateField(ApplicationProvider.getApplicationContext());
+    }
+
+    /** @param models the context that the ranker takes its model from */
+    private void openPrivateField(Context models) throws Exception {
+        MozcEngine engine = new MozcEngine(ApplicationProvider.getApplicationContext());
         assertTrue(engine.error(), engine.open());
         controller = new JapaneseImeController(engine, editor, serial, Runnable::run,
-                JapaneseImeController.emptyUserDictionary(), new MitsumeRanker(context, () -> isWanted));
+                JapaneseImeController.emptyUserDictionary(),
+                new MitsumeRanker(models, () -> isWanted));
         controller.begin(true); // nothing these tests type is learned
         controller.setJapanese(true);
-        type("あい"); // loads the model
+        loadModel();
+    }
+
+    private void loadModel() throws Exception {
+        type("あい");
         settle();
         controller.enter();
         settle();
@@ -104,6 +116,28 @@ public final class RankedConversionTest {
         controller.space(true);
         settle();
         assertEquals(MOZCS, editor.composing);
+    }
+
+    @Test public void aModelThatDidNotLoadIsTriedAgain() throws Exception {
+        controller.close();
+        AtomicBoolean isBroken = new AtomicBoolean(true);
+        openPrivateField(new ContextWrapper(ApplicationProvider.getApplicationContext()) {
+            @Override public AssetManager getAssets() {
+                if (isBroken.get()) throw new IllegalStateException("out of memory");
+                return super.getAssets();
+            }
+        });
+        type(READING);
+        settle();
+        assertEquals(MOZCS, editor.shown().get(0));
+        controller.enter();
+
+        isBroken.set(false);
+        Thread.sleep(2000);
+        loadModel();
+        type(READING);
+        settle();
+        assertEquals(BETTER, editor.shown().get(0));
     }
 
     @Test public void everydayWordsKeepMozcsOrder() throws Exception {

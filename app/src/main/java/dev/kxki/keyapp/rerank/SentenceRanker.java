@@ -14,7 +14,7 @@ public interface SentenceRanker {
     /** Loads what is needed, in the background. */
     void prepare();
 
-    /** False when no request will be answered: switched off, or it does not work here. */
+    /** False when no request will be answered now: switched off, or it did not load. */
     boolean isAvailable();
 
     /**
