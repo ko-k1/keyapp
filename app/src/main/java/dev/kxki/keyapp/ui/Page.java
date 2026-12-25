@@ -12,6 +12,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -33,6 +34,7 @@ public final class Page {
     private static final int GAP_DP = 12;
 
     private final Context context;
+    private final ScrollView scroll;
     private final LinearLayout column;
     /** Takes the rows. */
     private LinearLayout card;
@@ -44,9 +46,13 @@ public final class Page {
         int room = context.getResources().getConfiguration().screenWidthDp;
         int side = dp(Math.max(MARGIN_DP, (room - MAX_WIDTH_DP) / 2));
         column.setPadding(side, dp(28), side, dp(32));
+        scroll = new ScrollView(context);
+        scroll.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
+        scroll.addView(column);
     }
 
-    public View view() { return column; }
+    /** The whole screen, for {@code setContentView}. */
+    public View view() { return scroll; }
 
     public void title(int title, int subtitle) {
         TextView heading = text(R.style.Text_Title);
@@ -198,6 +204,7 @@ public final class Page {
 
     public EditText field(int hint) {
         EditText field = new EditText(context, null, 0, R.style.Field);
+        field.setId(hint); // without one its text is lost when the screen rotates
         field.setHint(hint);
         column.addView(field, spaced(GAP_DP));
         return field;

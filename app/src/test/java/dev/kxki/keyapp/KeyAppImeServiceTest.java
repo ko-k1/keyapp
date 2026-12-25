@@ -174,17 +174,17 @@ public final class KeyAppImeServiceTest {
         field("clipboard").set(service, new ClipboardCaptureController(context()));
         field("preferences").set(service, preferences);
         for (boolean chosen : new boolean[] {false, true}) {
-            KeyboardPrefsRepository.setManualPrivate(preferences, chosen);
+            KeyboardPrefsRepository.MANUAL_PRIVATE.set(preferences, chosen);
             service.onStartInput(editorOf(InputType.TYPE_CLASS_TEXT
                     | InputType.TYPE_TEXT_VARIATION_PASSWORD), false);
             service.onPrivateModeToggle();
-            assertEquals(chosen, KeyboardPrefsRepository.isManualPrivate(preferences));
+            assertEquals(chosen, KeyboardPrefsRepository.MANUAL_PRIVATE.get(preferences));
             service.onFinishInput();
         }
         // Elsewhere it does what it says.
         service.onStartInput(editorOf(InputType.TYPE_CLASS_TEXT), false);
         service.onPrivateModeToggle();
-        assertFalse(KeyboardPrefsRepository.isManualPrivate(preferences));
+        assertFalse(KeyboardPrefsRepository.MANUAL_PRIVATE.get(preferences));
     }
 
     private static EditorInfo editorOf(int inputType) {

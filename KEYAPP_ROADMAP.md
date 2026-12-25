@@ -285,6 +285,20 @@ No P0 issue is confirmed by this static review.
 - **Status:** Done. `keyapp-source.zip` held a second copy of the tracked source and had to be rebuilt with every commit that changed source. Its 24 versions are 57 of the 109 MB of a clone, and 588 MB in a working repository that git has not packed yet. Git ignores it now, and CI no longer checks it. `scripts/sync-source-archive.sh` still writes it when a copy without git is wanted.
 - **Left as it is:** the old versions stay in the history, so a clone does not get smaller. Removing them means rewriting history and a force-push.
 
+### KAI-22 — 2026-12-25 bug sweep and one place for repeated logic (record of changed behavior)
+
+- **Status:** Done. The bugs below have a test that failed before the fix, unless the text says otherwise.
+- **Backspace after a selection:** a selection that collapsed to its start was still taken for a selection, so backspace did nothing.
+- **Suggestions inside a word:** they were offered in the middle of a word after private mode was switched, or after a tap into a word on the kana panel followed by a change to English. Choosing one would have replaced only the start of the word. Whether the cursor is inside a word is now asked when it matters.
+- **Caps lock by long press:** the suggestions were not told and kept the old case.
+- **Clear learned history:** a save under way could bring the English words back, and a leftover `.new` copy survived. Saving and clearing now exclude each other. Forced to collide, the old code brought the words back in 3905 of 7762 rounds, the new code in none of 6668.
+- **User dictionary:** the limit now counts the entries that the list shows, and the message names the real reason for a refusal. Typed text survives a rotation of the screen.
+- **Adding a word while the dictionary screen is still open:** the screen should now open with the new reading. From the documented behavior of `FLAG_ACTIVITY_NEW_TASK`; the old behavior was not observed, and the test checks only the flags.
+- **Clipboard:** a clip with several texts was stored again each time the keyboard appeared.
+- **One place each for:** the key, default and range of a setting (`BooleanSetting`, `IntSetting`), the stored keyboard frame, the scrolling root of the screens (`Page`), background threads (`WorkerThread`), the Mozc commands that two sessions send, the rows that English and symbols share, and password detection. Preference names are unchanged. 864 drawings of the panels are the same to the pixel before and after, and real Mozc gives the same phrases for five test sentences.
+- **Looked at, no bug found:** Mozc reloads a user dictionary that is rewritten twice within a second.
+- **Remaining limitation:** when Mozc fails to install or answers with an error once, `MozcEngine` does not try again until Android restarts the keyboard service.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline

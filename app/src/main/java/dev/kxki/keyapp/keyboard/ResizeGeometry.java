@@ -1,5 +1,9 @@
 package dev.kxki.keyapp.keyboard;
 
+import static dev.kxki.keyapp.keyboard.KeyboardGeometry.clamp;
+
+import java.util.Objects;
+
 /**
  * Pure keyboard-frame resize math.
  *
@@ -26,6 +30,17 @@ public final class ResizeGeometry {
             this.heightDp = heightDp;
             this.leftDp = leftDp;
             this.bottomGapDp = bottomGapDp;
+        }
+
+        @Override public boolean equals(Object other) {
+            if (!(other instanceof Frame)) return false;
+            Frame that = (Frame) other;
+            return widthDp == that.widthDp && heightDp == that.heightDp
+                    && leftDp == that.leftDp && bottomGapDp == that.bottomGapDp;
+        }
+
+        @Override public int hashCode() {
+            return Objects.hash(widthDp, heightDp, leftDp, bottomGapDp);
         }
     }
 
@@ -83,9 +98,5 @@ public final class ResizeGeometry {
             gap = clamp(start.bottomGapDp - dyDp, 0, maxGapDp);
         }
         return new Frame(width, height, left, gap);
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
     }
 }

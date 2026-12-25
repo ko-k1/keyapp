@@ -5,12 +5,15 @@ public final class FakeClipboardManager extends ClipboardManager {
     /** Reads of the clip itself; the system tells the user about each one. */
     public int reads;
     private OnPrimaryClipChangedListener listener;
-    private String text;
+    private String[] texts = {};
     private long time;
 
     /** An app copies {@code text} at {@code time}, which is returned. */
-    public long copy(String text, long time) {
-        this.text = text;
+    public long copy(String text, long time) { return copyAll(time, text); }
+
+    /** As from a list with several rows selected. */
+    public long copyAll(long time, String... texts) {
+        this.texts = texts;
         this.time = time;
         if (listener != null) listener.onPrimaryClipChanged();
         return time;
@@ -25,7 +28,7 @@ public final class FakeClipboardManager extends ClipboardManager {
     }
 
     @Override public ClipDescription getPrimaryClipDescription() {
-        if (text == null) return null;
+        if (texts.length == 0) return null;
         long copied = time;
         return new ClipDescription("", new String[0]) {
             @Override public long getTimestamp() { return copied; }
@@ -34,15 +37,19 @@ public final class FakeClipboardManager extends ClipboardManager {
 
     @Override public ClipData getPrimaryClip() {
         reads++;
-        if (text == null) return null;
+        if (texts.length == 0) return null;
         ClipDescription description = getPrimaryClipDescription();
-        ClipData.Item item = new ClipData.Item(text) {
-            @Override public CharSequence coerceToText(Context context) { return text; }
-        };
-        return new ClipData(description, item) {
+        String[] copied = texts;
+        return new ClipData(description, item(copied[0])) {
             @Override public ClipDescription getDescription() { return description; }
-            @Override public int getItemCount() { return 1; }
-            @Override public Item getItemAt(int index) { return item; }
+            @Override public int getItemCount() { return copied.length; }
+            @Override public Item getItemAt(int index) { return item(copied[index]); }
+        };
+    }
+
+    private static ClipData.Item item(String text) {
+        return new ClipData.Item(text) {
+            @Override public CharSequence coerceToText(Context context) { return text; }
         };
     }
 }

@@ -294,6 +294,20 @@ public final class EnglishTyperTest {
         assertEquals(0, learned.length());
     }
 
+    /** The copy written aside holds the same words as the file it was meant to replace. */
+    @Test public void clearingAlsoForgetsAnUnfinishedSave() throws IOException {
+        learned = folder.newFolder("learned.tsv"); // cannot be replaced by a file
+        Files.createFile(new File(learned, "in-the-way").toPath());
+        open("");
+        type("kohari kohari ");
+        typer.save();
+        File aside = new File(learned.getPath() + ".new");
+        assertFalse(aside.exists());
+        Files.createFile(aside.toPath()); // as after a kill halfway
+        EnglishSuggester.clearLearned(learned);
+        assertFalse(aside.exists());
+    }
+
     @Test public void learnedWordsSurviveARestart() throws IOException {
         open("");
         type("kohari kohari ");
@@ -312,6 +326,35 @@ public final class EnglishTyperTest {
         latin = false;
         open("hel");
         assertTrue(bar.isEmpty());
+    }
+
+    /** The lock key and the settings start the typer anew while the cursor stays. */
+    @Test public void nothingIsOfferedInsideAWordAfterARestart() throws IOException {
+        open("hello");
+        editor.moveTo(2);
+        cache.onSelectionChanged(2, 2);
+        typer.onEditorMoved();
+        typer.start(options);
+        typer.refresh();
+        assertTrue(shown(), bar.isEmpty());
+        assertEquals("he|llo", editor.toString());
+    }
+
+    /** Kana panels ask for no English words, so nobody looked behind the cursor yet. */
+    @Test public void nothingIsOfferedInsideAWordThatWasTappedOnAnotherPanel() throws IOException {
+        open("hello");
+        latin = false;
+        editor.moveTo(2);
+        cache.onSelectionChanged(2, 2);
+        typer.onEditorMoved();
+        latin = true;
+        typer.refresh();
+        assertTrue(shown(), bar.isEmpty());
+
+        editor.moveTo(5);
+        cache.onSelectionChanged(5, 5);
+        typer.onEditorMoved();
+        assertFalse(bar.isEmpty());
     }
 
     @Test public void nothingIsOfferedWhenTheAppHidesItsText() throws IOException {

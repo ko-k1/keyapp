@@ -2,6 +2,8 @@ package dev.kxki.keyapp;
 
 import java.util.List;
 
+import dev.kxki.keyapp.keyboard.KeyboardGeometry;
+
 /** Pure clipboard helpers without Android dependencies, so they stay unit-testable. */
 public final class ClipboardLogic {
     public static final int VISIBLE_ROWS = 3;
@@ -11,11 +13,10 @@ public final class ClipboardLogic {
     /** Passwords and addresses get copied too, so nothing stays for good. */
     public static final long LIFETIME_MS = 24L * 60 * 60 * 1000;
 
-    private ClipboardLogic() {}
+    /** Value of the key for a row of the history, followed by the index of the row. */
+    public static final String PASTE_PREFIX = "#clipboard:";
 
-    public static boolean shouldBlockCapture(boolean forcedPrivate, boolean manualPrivate) {
-        return forcedPrivate || manualPrivate;
-    }
+    private ClipboardLogic() {}
 
     /** Returns null for null/empty/whitespace-only/too long clips, otherwise the original text. */
     public static String normalizeText(String text) {
@@ -42,7 +43,7 @@ public final class ClipboardLogic {
     }
 
     public static int clampScroll(int scroll, int size) {
-        return Math.max(0, Math.min(scroll, Math.max(0, size - VISIBLE_ROWS)));
+        return KeyboardGeometry.clamp(scroll, 0, Math.max(0, size - VISIBLE_ROWS));
     }
 
     /** Single-line label for a history row, truncated to 24 code points. */
@@ -70,11 +71,11 @@ public final class ClipboardLogic {
             if (history != null && history.contains(snapshot)) return snapshot;
             return null;
         }
-        if (keyValue == null || !keyValue.startsWith("#clipboard:")) return null;
+        if (keyValue == null || !keyValue.startsWith(PASTE_PREFIX)) return null;
         if (history == null) return null;
         int index;
         try {
-            index = Integer.parseInt(keyValue.substring("#clipboard:".length()));
+            index = Integer.parseInt(keyValue.substring(PASTE_PREFIX.length()));
         } catch (NumberFormatException notAnIndex) {
             return null;
         }

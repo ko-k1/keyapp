@@ -14,7 +14,6 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -34,6 +33,7 @@ import dev.kxki.keyapp.keyboard.GlassPalette;
 import dev.kxki.keyapp.keyboard.GlassSheet;
 import dev.kxki.keyapp.keyboard.KeyboardMode;
 import dev.kxki.keyapp.keyboard.KeyboardTheme;
+import dev.kxki.keyapp.keyboard.ResizeGeometry;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 import dev.kxki.keyapp.privacy.PrivacyPolicy;
 
@@ -47,8 +47,6 @@ import dev.kxki.keyapp.privacy.PrivacyPolicy;
  */
 public class KeyAppImeService extends InputMethodService
         implements KeyboardView.OnKeyboardAction, EditorSession.Host, EnglishTyper.Host {
-    private static final int DEFAULT_HEIGHT_DP = 300;
-
     private EditorSession session;
     /** The engine of {@link #session}. */
     private TextEngine controller;
@@ -64,7 +62,7 @@ public class KeyAppImeService extends InputMethodService
     private boolean blurAvailable;
     private Consumer<Boolean> blurListener;
     private GlassPalette palette;
-    private int[] appliedFrame;
+    private ResizeGeometry.Frame appliedFrame;
 
     // --------------------------------------------------------------- lifecycle
 
@@ -78,8 +76,7 @@ public class KeyAppImeService extends InputMethodService
         clipboard = new ClipboardCaptureController(this);
         clipboard.setOnChanged(this::updateClipboardView);
         clipboard.start();
-        manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
-        clipboard.setPrivate(manualPrivate);
+        readPrivateMode();
         watchBlur();
     }
 
@@ -104,16 +101,14 @@ public class KeyAppImeService extends InputMethodService
     @Override public void onWindowShown() {
         super.onWindowShown();
         applyUserSettings();
-        manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
-        clipboard.setPrivate(isPrivate());
+        readPrivateMode();
         clipboard.capture();
     }
 
     @Override public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
         forcedPrivate = PrivacyPolicy.isSensitive(attribute);
-        manualPrivate = KeyboardPrefsRepository.isManualPrivate(preferences);
-        clipboard.setPrivate(isPrivate());
+        readPrivateMode();
         // Not this.profile: that one is only replaced once the keyboard shows.
         session.start(attribute, profileOf(attribute), isPrivate());
     }
@@ -134,7 +129,7 @@ public class KeyAppImeService extends InputMethodService
         // the user's panel; a new field picks one from its input type.
         if (!sameField) {
             keyboard.resetForInput(profile.initialMode(
-                    KeyboardPrefsRepository.lastJapanese(preferences)));
+                    KeyboardPrefsRepository.LAST_JAPANESE.get(preferences)));
         }
         // begin() reset the engine to non-Japanese; re-sync it with the panel.
         controller.setJapanese(needsEngine());
@@ -231,7 +226,7 @@ public class KeyAppImeService extends InputMethodService
         // the number pad of a PIN field must not flip the next chat to kana.
         boolean languageKey = mode.isEnglishPanel() || mode.isFlickEntry();
         if (languageKey && profile.remembersLanguage()) {
-            KeyboardPrefsRepository.setLastJapanese(preferences, mode.japanese);
+            KeyboardPrefsRepository.LAST_JAPANESE.set(preferences, mode.japanese);
         }
         refreshAutoCaps();
         typer.refresh();
@@ -248,7 +243,9 @@ public class KeyAppImeService extends InputMethodService
 
     @Override public void onAddWordRequested() {
         Intent intent = new Intent(this, UserDictionaryActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // If the screen is still open, the first flag alone would show it as it was left,
+        // without the new reading.
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         String reading = controller.composingReading();
         if (!reading.isEmpty()) intent.putExtra(UserDictionaryActivity.EXTRA_READING, reading);
         try {
@@ -262,12 +259,18 @@ public class KeyAppImeService extends InputMethodService
         // The field keeps the lock closed. Switching the setting behind it would show
         // nothing here and surprise the user in every other field.
         if (forcedPrivate) return;
-        manualPrivate = !KeyboardPrefsRepository.isManualPrivate(preferences);
-        KeyboardPrefsRepository.setManualPrivate(preferences, manualPrivate);
-        clipboard.setPrivate(isPrivate());
+        KeyboardPrefsRepository.MANUAL_PRIVATE.set(preferences,
+                !KeyboardPrefsRepository.MANUAL_PRIVATE.get(preferences));
+        readPrivateMode();
         controller.setPrivateMode(isPrivate());
         typer.start(typerOptions());
         typer.refresh();
+    }
+
+    /** The settings screen may have changed it. */
+    private void readPrivateMode() {
+        manualPrivate = KeyboardPrefsRepository.MANUAL_PRIVATE.get(preferences);
+        clipboard.setPrivate(isPrivate());
     }
 
     private boolean isPrivate() { return forcedPrivate || manualPrivate; }
@@ -304,10 +307,10 @@ public class KeyAppImeService extends InputMethodService
     private EnglishTyper.Options typerOptions() {
         EnglishTyper.Options options = new EnglishTyper.Options();
         options.suggestions = profile.allowsSuggestions()
-                && KeyboardPrefsRepository.englishSuggestionsEnabled(preferences);
-        options.autoCorrect = KeyboardPrefsRepository.autoCorrectEnabled(preferences);
+                && KeyboardPrefsRepository.ENGLISH_SUGGESTIONS.get(preferences);
+        options.autoCorrect = KeyboardPrefsRepository.AUTO_CORRECT.get(preferences);
         options.doubleSpacePeriod = profile.allowsDoubleSpacePeriod()
-                && KeyboardPrefsRepository.doubleSpacePeriodEnabled(preferences, true);
+                && KeyboardPrefsRepository.DOUBLE_SPACE_PERIOD.get(preferences);
         options.isPrivate = isPrivate();
         return options;
     }
@@ -333,7 +336,7 @@ public class KeyAppImeService extends InputMethodService
 
     private void refreshAutoCaps() {
         if (keyboard == null || !keyboard.isEnglishPanel() || !profile.allowsAutoCaps()
-                || !KeyboardPrefsRepository.autoCapsEnabled(preferences, false)) return;
+                || !KeyboardPrefsRepository.AUTO_CAPS.get(preferences)) return;
         InputConnection connection = getCurrentInputConnection();
         if (connection == null) return;
         // Text the app does not show is not the start of a sentence.
@@ -346,13 +349,10 @@ public class KeyAppImeService extends InputMethodService
     private void applyUserSettings() {
         if (keyboard == null) return;
         keyboard.setSettings(KeyboardPrefsRepository.loadSettings(preferences));
-        int[] frame = {KeyboardPrefsRepository.loadWidth(this),
-                KeyboardPrefsRepository.loadHeight(this, DEFAULT_HEIGHT_DP),
-                KeyboardPrefsRepository.loadLeft(this),
-                KeyboardPrefsRepository.loadBottomGap(this)};
-        if (!Arrays.equals(frame, appliedFrame)) {
+        ResizeGeometry.Frame frame = KeyboardPrefsRepository.loadFrame(this);
+        if (!frame.equals(appliedFrame)) {
             appliedFrame = frame;
-            keyboard.setKeyboardFrame(frame[0], frame[1], frame[2], frame[3]);
+            keyboard.setKeyboardFrame(frame);
         }
         applyPalette();
     }

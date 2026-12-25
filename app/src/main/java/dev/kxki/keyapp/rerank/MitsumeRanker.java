@@ -7,11 +7,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+
+import dev.kxki.keyapp.WorkerThread;
 
 /**
  * The language model of Mitsume v1 nano on a thread of its own. Where its
@@ -26,11 +27,7 @@ public final class MitsumeRanker implements SentenceRanker {
 
     private final Context context;
     private final BooleanSupplier isWanted;
-    private final ExecutorService thread = Executors.newSingleThreadExecutor(runnable -> {
-        Thread created = new Thread(runnable, "KeyApp-Ranker");
-        created.setDaemon(true);
-        return created;
-    });
+    private final ExecutorService thread = WorkerThread.named("KeyApp-Ranker");
     private volatile boolean isLoaded;
     private volatile boolean hasFailed;
     /** Accessed only by the thread. */

@@ -10,6 +10,8 @@ import android.text.TextUtils;
 
 import java.util.List;
 
+import dev.kxki.keyapp.ClipboardLogic;
+
 /**
  * Draws keys on the glass sheet. Text is measured once per layout, not once per
  * frame: a frame only replays colors, rounded rects and prepared labels.
@@ -103,7 +105,7 @@ public final class KeyPainter {
             case "": return Role.FUNCTION;
             default:
                 boolean types = value.charAt(0) != '#' || value.length() == 1
-                        || value.startsWith("#clipboard:") || value.equals("#small");
+                        || value.startsWith(ClipboardLogic.PASTE_PREFIX) || value.equals("#small");
                 return types ? Role.LETTER : Role.FUNCTION;
         }
     }

@@ -3,7 +3,7 @@ package dev.kxki.keyapp.userdict;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import dev.kxki.keyapp.prefs.PrefsKeys;
+import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 
 import java.util.Collections;
 import java.util.List;
@@ -17,8 +17,7 @@ public final class SharedPreferencesUserDictionary implements UserDictionaryProv
     private List<UserDictionaryEntry> parsed = Collections.emptyList();
 
     public SharedPreferencesUserDictionary(Context context) {
-        this.preferences = context.getApplicationContext()
-                .getSharedPreferences(PrefsKeys.PREFERENCES, Context.MODE_PRIVATE);
+        this.preferences = KeyboardPrefsRepository.prefs(context.getApplicationContext());
     }
 
     @Override public synchronized List<UserDictionaryEntry> entries() {
@@ -33,6 +32,7 @@ public final class SharedPreferencesUserDictionary implements UserDictionaryProv
     }
 
     @Override public boolean add(String reading, String word) {
-        return UserDictionaryRepository.add(preferences, reading, word);
+        return UserDictionaryRepository.add(preferences, reading, word)
+                == UserDictionaryRepository.Registration.ADDED;
     }
 }

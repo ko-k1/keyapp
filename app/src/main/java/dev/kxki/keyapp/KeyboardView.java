@@ -1,7 +1,6 @@
 package dev.kxki.keyapp;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -44,7 +43,7 @@ import dev.kxki.keyapp.keyboard.RecedingKeys;
 import dev.kxki.keyapp.keyboard.ResizeGeometry;
 import dev.kxki.keyapp.keyboard.ShiftTaps;
 import dev.kxki.keyapp.keyboard.SplitMode;
-import dev.kxki.keyapp.layout.ClipboardLayout;
+import dev.kxki.keyapp.keyboard.ThemeMode;
 
 /**
  * The keyboard: panel state, layout and gestures, reported as
@@ -135,9 +134,7 @@ public final class KeyboardView extends View {
                 "Kana only · Mozc unavailable"));
         keyPainter = new KeyPainter(density);
         recedingKeys = new RecedingKeys(density);
-        boolean night = (context.getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        setPalette(GlassPalette.of(night, 0, false));
+        setPalette(GlassPalette.of(ThemeMode.isSystemNight(context), 0, false));
         setBackgroundColor(Color.TRANSPARENT);
         setMinimumHeight(dp(KeyboardFrame.DEFAULT_HEIGHT_DP));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -280,6 +277,10 @@ public final class KeyboardView extends View {
     public void setKeyFadeDurationMs(long durationMs) {
         fades = new KeyFadeTracker(Math.max(0, durationMs));
         invalidate();
+    }
+
+    void setKeyboardFrame(ResizeGeometry.Frame next) {
+        setKeyboardFrame(next.widthDp, next.heightDp, next.leftDp, next.bottomGapDp);
     }
 
     void setKeyboardFrame(int widthDp, int heightDp, int leftDp, int gapDp) {
@@ -571,7 +572,7 @@ public final class KeyboardView extends View {
         KeyLayout.Key key = keyIndex < 0 ? null : keys.get(keyIndex);
         if (key != null && key.isInert()) key = null;
         KeyPress press = new KeyPress(id, pressCount++, false, key, x, y, event.getEventTime());
-        if (mode.clipboard && key != null && key.value.startsWith(ClipboardLayout.PASTE_PREFIX)) {
+        if (mode.clipboard && key != null && key.value.startsWith(ClipboardLogic.PASTE_PREFIX)) {
             // Snapshot what the user pressed so a history update between
             // DOWN/UP cannot redirect the paste to a different entry.
             press.clipboardText = ClipboardLogic.resolvePaste(key.value, clipboardHistory, null);
@@ -599,7 +600,7 @@ public final class KeyboardView extends View {
             hold(press, longPress, () -> {
                 press.consumed = true;
                 boolean lock = !mode.shiftLocked;
-                setMode(mode.withShift(lock, lock));
+                changeShift(mode.withShift(lock, lock));
                 haptics.longPress();
             });
         } else if (mode.isEnglishPanel() && EnglishTextRules.longPressAlt(value) != null) {
@@ -925,7 +926,7 @@ public final class KeyboardView extends View {
             default:
                 break;
         }
-        if (value.startsWith(ClipboardLayout.PASTE_PREFIX)) {
+        if (value.startsWith(ClipboardLogic.PASTE_PREFIX)) {
             String text = ClipboardLogic.resolvePaste(value, clipboardHistory, press.clipboardText);
             if (text != null) action.onRawText(text);
         } else if (mode.isEnglishPanel()) {
@@ -952,8 +953,13 @@ public final class KeyboardView extends View {
 
     /** Tap toggles shift; a quick second tap on the English panel locks caps. */
     private void tapShift(KeyPress press) {
-        setMode(shiftTaps.tap(mode, press.downTime, SystemClock.uptimeMillis(),
+        changeShift(shiftTaps.tap(mode, press.downTime, SystemClock.uptimeMillis(),
                 ViewConfiguration.getDoubleTapTimeout()));
+    }
+
+    /** Elsewhere shift is a page, which {@link #setMode} reports if it has to. */
+    private void changeShift(KeyboardMode next) {
+        setMode(next);
         if (action != null && mode.isEnglishPanel()) action.onShiftChanged();
     }
 

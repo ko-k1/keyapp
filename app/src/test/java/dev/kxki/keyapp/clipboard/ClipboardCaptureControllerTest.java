@@ -46,6 +46,19 @@ public final class ClipboardCaptureControllerTest {
         assertEquals(Arrays.asList("two", "one"), clipboard.history());
     }
 
+    /** The keyboard looks each time it appears; nothing is written when nothing was copied. */
+    @Test public void aClipOfSeveralTextsIsNewsOnlyOnce() {
+        int[] changes = {0};
+        clipboard.setOnChanged(() -> changes[0]++);
+        system.copyAll(5, "one", "two", "three");
+        assertEquals(Arrays.asList("one", "two", "three"), clipboard.history());
+        assertEquals(1, changes[0]);
+        show(false);
+        show(false);
+        assertEquals(Arrays.asList("one", "two", "three"), clipboard.history());
+        assertEquals(1, changes[0]);
+    }
+
     @Test public void aClipCopiedInPrivateModeNeverTurnsUp() {
         show(true);
         system.copy("secret", 1);

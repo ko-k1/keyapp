@@ -14,7 +14,6 @@ import dev.kxki.keyapp.keyboard.GlassPalette;
 import dev.kxki.keyapp.keyboard.GlassSheet;
 import dev.kxki.keyapp.keyboard.KeyboardFrame;
 import dev.kxki.keyapp.keyboard.KeyboardGeometry;
-import dev.kxki.keyapp.keyboard.ResizeGeometry;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
 import dev.kxki.keyapp.ui.Page;
 
@@ -45,10 +44,7 @@ public final class KeyboardResizeActivity extends Activity {
         GlassPalette palette = KeyboardPrefsRepository.palette(this, preferences, false);
         keyboard.setPalette(palette);
         keyboard.setBackground(new GlassSheet(palette, getResources().getDisplayMetrics().density));
-        keyboard.setKeyboardFrame(KeyboardPrefsRepository.loadWidth(this),
-                KeyboardPrefsRepository.loadHeight(this, 300),
-                KeyboardPrefsRepository.loadLeft(this),
-                KeyboardPrefsRepository.loadBottomGap(this));
+        keyboard.setKeyboardFrame(KeyboardPrefsRepository.loadFrame(this));
         FrameLayout.LayoutParams keyboardLayout = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM);
@@ -59,8 +55,7 @@ public final class KeyboardResizeActivity extends Activity {
         LinearLayout controls = new LinearLayout(this);
         controls.setPadding(dp(12), dp(12), dp(12), dp(12));
         addControl(controls, Page.quiet(this, R.string.reset, view ->
-                keyboard.setKeyboardFrame(KeyboardFrame.UNBOUNDED,
-                        KeyboardFrame.DEFAULT_HEIGHT_DP, 0, 0)));
+                keyboard.setKeyboardFrame(KeyboardFrame.DEFAULT)));
         addControl(controls, Page.quiet(this, R.string.cancel, view -> finish()));
         addControl(controls, Page.primary(this, R.string.save, view -> save()));
         root.addView(controls);
@@ -76,9 +71,7 @@ public final class KeyboardResizeActivity extends Activity {
 
     private void save() {
         // Not the size on this screen, where the buttons take room from the keyboard.
-        ResizeGeometry.Frame frame = keyboard.getFrameToStore();
-        KeyboardPrefsRepository.saveFrame(this,
-                frame.widthDp, frame.heightDp, frame.leftDp, frame.bottomGapDp);
+        KeyboardPrefsRepository.saveFrame(this, keyboard.getFrameToStore());
         finish();
     }
 

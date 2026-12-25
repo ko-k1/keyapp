@@ -64,9 +64,14 @@ final class MozcEngine implements ImeTransport {
             available = true;
             error = "";
         } catch (IOException | LinkageError | RuntimeException exception) {
-            error = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
+            error = describe(exception);
         }
         return available;
+    }
+
+    private static String describe(Throwable failure) {
+        return failure.getMessage() == null
+                ? failure.getClass().getSimpleName() : failure.getMessage();
     }
 
     @Override public boolean isAvailable() { return available; }
@@ -83,7 +88,7 @@ final class MozcEngine implements ImeTransport {
             return ProtoCommands.Command.parseFrom(result);
         } catch (InvalidProtocolBufferException | LinkageError | RuntimeException exception) {
             available = false;
-            error = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
+            error = describe(exception);
             return null;
         }
     }

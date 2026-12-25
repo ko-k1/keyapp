@@ -81,6 +81,19 @@ public final class EditorTextCacheTest {
         assertFalse(cache.hasSelection());
     }
 
+    /** The cursor is then where our last edit left it, but the selection is gone all the same. */
+    @Test public void aSelectionThatCollapsesToItsStartIsGone() {
+        before();
+        editor.select(2, 5);
+        assertTrue(cache.onSelectionChanged(2, 5));
+        editor.moveTo(2);
+        assertTrue(cache.onSelectionChanged(2, 2));
+        assertFalse(cache.hasSelection());
+        cache.backspace(editor.connection());
+        assertEquals("H|llo ", editor.toString());
+        assertFalse(cache.onSelectionChanged(1, 1));
+    }
+
     @Test public void longTextIsReadAgainAfterDeletingMost() {
         FakeEditor letter = new FakeEditor("x".repeat(1000));
         cache.reset(1000, 1000);

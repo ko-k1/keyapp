@@ -3,6 +3,7 @@ package dev.kxki.keyapp;
 import static org.junit.Assert.assertEquals;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.text.Editable;
 import android.text.InputType;
@@ -46,8 +47,10 @@ public final class ServiceInputTest {
 
     private static final class EditableService extends KeyAppImeService {
         InputConnection editor;
+        Intent started;
         EditableService(Context context) { attachBaseContext(context); }
         @Override public InputConnection getCurrentInputConnection() { return editor; }
+        @Override public void startActivity(Intent intent) { started = intent; }
     }
 
     private void set(String name, Object value) throws ReflectiveOperationException {
@@ -159,6 +162,20 @@ public final class ServiceInputTest {
             service.onKana("う");
             runEngine();
             assertEquals("あいう", text.toString());
+        });
+    }
+
+    /** A dictionary screen that is still open would otherwise come back with the old reading. */
+    @Test public void addingAWordOpensTheScreenAnew() {
+        onMain(() -> {
+            create();
+            start(InputType.TYPE_CLASS_TEXT, false);
+            service.onKana("か");
+            runEngine();
+            service.onAddWordRequested();
+            assertEquals("か", service.started.getStringExtra(UserDictionaryActivity.EXTRA_READING));
+            assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                    service.started.getFlags());
         });
     }
 }

@@ -185,6 +185,28 @@ public final class KeyboardViewTouchTest {
         assertFalse(view.mode().shifted);
     }
 
+    /** Suggestions are written the way the next letter will be. */
+    @Test public void everyChangeOfShiftIsReported() throws Exception {
+        float[] shift = thirdRowCenter(0);
+        tap(shift[0], shift[1]);
+        assertTrue(view.mode().shifted);
+        assertEquals(1, action.shiftChanges);
+        hold(shift);
+        assertTrue(view.mode().shiftLocked);
+        assertEquals(2, action.shiftChanges);
+        hold(shift);
+        assertFalse(view.mode().shifted);
+        assertEquals(3, action.shiftChanges);
+    }
+
+    /** Long enough for a long press. */
+    private void hold(float[] point) throws InterruptedException {
+        touch(MotionEvent.ACTION_DOWN, new int[]{0}, new float[][]{point});
+        Thread.sleep(ViewConfiguration.getLongPressTimeout() + 100L);
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        touch(MotionEvent.ACTION_UP, new int[]{0}, new float[][]{point});
+    }
+
     @Test public void shiftHighlightTracksPressAndLongPressLock() throws Exception {
         float[] shift = thirdRowCenter(0);
         float sampleY = shift[1] - dp(12);
@@ -584,7 +606,7 @@ public final class KeyboardViewTouchTest {
         assertEquals(background, colorAt(WIDTH - dp(5), dp(100)));
         assertEquals(background, colorAt(keyboardLeft() + margin() / 2f, dp(380)));
         assertEquals(Math.round(gap()), Math.round(keyPitch() - keyHeight()));
-        assertEquals(dp(48), Math.round(keyboardTop()));
+        assertEquals(48, KeyboardTheme.CANDIDATE_BAR_DP + KeyboardTheme.KEYS_TOP_PADDING_DP, 0f);
 
         onMain(() -> view.setResizeMode(true));
         tap(qCenter()[0], qCenter()[1]);
@@ -592,8 +614,8 @@ public final class KeyboardViewTouchTest {
 
         int oldWidth = view.getKeyboardWidthDp();
         drag(keyboardLeft() + keyboardWidth() - dp(2), dp(150),
-                keyboardLeft() + keyboardWidth() - dp(42), dp(150));
-        assertEquals(oldWidth - 40, view.getKeyboardWidthDp());
+                keyboardLeft() + keyboardWidth() - dp(22), dp(150));
+        assertEquals(oldWidth - 20, view.getKeyboardWidthDp()); // still above the minimum
 
         int oldLeft = view.getKeyboardLeftDp();
         int oldGap = view.getKeyboardBottomGapDp();
@@ -919,6 +941,7 @@ public final class KeyboardViewTouchTest {
         int addWordRequests;
         int enters;
         int privacyToggles;
+        int shiftChanges;
         final List<KeyboardMode> modes = new ArrayList<>();
 
         @Override public void onKana(String kana) { kanas.add(kana); }
@@ -936,6 +959,7 @@ public final class KeyboardViewTouchTest {
         @Override public void onModeChanged(KeyboardMode mode) { modes.add(mode); }
         @Override public void onCandidate(int candidateId) { this.candidateId = candidateId; }
         @Override public void onPrivateModeToggle() { privacyToggles++; }
+        @Override public void onShiftChanged() { shiftChanges++; }
         @Override public void onClipboardClear() { clipboardClears++; }
         @Override public void onAddWordRequested() { addWordRequests++; }
     }

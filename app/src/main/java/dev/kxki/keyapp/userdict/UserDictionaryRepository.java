@@ -23,9 +23,12 @@ public final class UserDictionaryRepository {
     public static final int MAX_ENTRIES = 200;
     public static final int MAX_TEXT_LENGTH = 32;
 
+    /** What became of a word that was to be registered. */
+    public enum Registration { ADDED, INVALID, EXISTS, FULL }
+
     private UserDictionaryRepository() {}
 
-    /** Pure validation shared by UI and controller. Null return means valid. */
+    /** Pure validation of what was typed. Null return means valid. */
     public static String validate(String reading, String word) {
         if (reading == null || reading.isEmpty()) return "reading_empty";
         if (word == null || word.isEmpty()) return "word_empty";
@@ -90,30 +93,28 @@ public final class UserDictionaryRepository {
         return new ArrayList<>(result);
     }
 
-    public static boolean contains(SharedPreferences preferences, String reading, String word) {
-        if (validate(reading, word) != null) return false;
-        UserDictionaryEntry entry = new UserDictionaryEntry(normalizeReading(reading), word);
-        for (String line : preferences.getStringSet(KEY_ENTRIES, Collections.emptySet())) {
-            if (entry.equals(decode(line))) return true;
-        }
-        return false;
+    /** The words as stored, in a set of its own; the one from the preferences must not change. */
+    private static Set<String> storedLines(SharedPreferences preferences) {
+        return new LinkedHashSet<>(
+                preferences.getStringSet(KEY_ENTRIES, Collections.emptySet()));
     }
 
-    /** Adds an entry; false when invalid, duplicate, or full. */
-    public static boolean add(SharedPreferences preferences, String reading, String word) {
-        if (validate(reading, word) != null) return false;
-        if (contains(preferences, reading, word)) return false;
-        Set<String> stored = new LinkedHashSet<>(
-                preferences.getStringSet(KEY_ENTRIES, Collections.emptySet()));
-        if (stored.size() >= MAX_ENTRIES) return false;
-        stored.add(encode(new UserDictionaryEntry(normalizeReading(reading), word)));
-        return preferences.edit().putStringSet(KEY_ENTRIES, stored).commit();
+    /** Registers a word, or says why not. */
+    public static Registration add(SharedPreferences preferences, String reading, String word) {
+        if (validate(reading, word) != null) return Registration.INVALID;
+        UserDictionaryEntry entry = new UserDictionaryEntry(normalizeReading(reading), word);
+        List<UserDictionaryEntry> entries = loadAll(preferences);
+        if (entries.contains(entry)) return Registration.EXISTS;
+        if (entries.size() >= MAX_ENTRIES) return Registration.FULL;
+        Set<String> stored = storedLines(preferences);
+        stored.add(encode(entry));
+        return preferences.edit().putStringSet(KEY_ENTRIES, stored).commit()
+                ? Registration.ADDED : Registration.INVALID;
     }
 
     /** Removes every stored spelling of the entry (including pre-normalization ones). */
     public static boolean delete(SharedPreferences preferences, UserDictionaryEntry entry) {
-        Set<String> stored = new LinkedHashSet<>(
-                preferences.getStringSet(KEY_ENTRIES, Collections.emptySet()));
+        Set<String> stored = storedLines(preferences);
         boolean removed = false;
         for (Iterator<String> iterator = stored.iterator(); iterator.hasNext(); ) {
             if (entry.equals(decode(iterator.next()))) {

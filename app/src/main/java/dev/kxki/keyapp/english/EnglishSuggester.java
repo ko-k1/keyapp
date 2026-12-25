@@ -18,10 +18,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+
+import dev.kxki.keyapp.WorkerThread;
 
 /**
  * Runs {@link EnglishPredictor} off the main thread and owns what was learned.
@@ -75,11 +76,8 @@ public final class EnglishSuggester {
             try (InputStream in = context.getAssets().open(MODEL_ASSET)) {
                 return EnglishModel.read(in);
             }
-        }, learnedFile(context), listener, Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "KeyApp-English");
-            thread.setDaemon(true);
-            return thread;
-        }), new Handler(Looper.getMainLooper())::post);
+        }, learnedFile(context), listener, WorkerThread.named("KeyApp-English"),
+                new Handler(Looper.getMainLooper())::post);
     }
 
     EnglishSuggester(Callable<EnglishModel> source, File learnedFile, Listener listener,
@@ -155,9 +153,18 @@ public final class EnglishSuggester {
     }
 
     static boolean clearLearned(File file) {
-        CLEARED.incrementAndGet();
-        return !file.exists() || file.delete();
+        // Waits for a save that has begun, which would bring the words back.
+        synchronized (CLEARED) {
+            CLEARED.incrementAndGet();
+            boolean copyIsGone = delete(aside(file));
+            return delete(file) && copyIsGone;
+        }
     }
+
+    private static boolean delete(File file) { return !file.exists() || file.delete(); }
+
+    /** Where the words are written first: a kill halfway must not lose the previous ones. */
+    private static File aside(File file) { return new File(file.getPath() + ".new"); }
 
     private static File learnedFile(Context context) {
         return new File(context.getFilesDir(), LEARNED_FILE);
@@ -223,9 +230,13 @@ public final class EnglishSuggester {
     }
 
     private void write() {
-        if (!opened || !open() || !personal.isChanged()) return;
-        // Written aside first: a kill halfway must not lose the previous words.
-        File next = new File(learnedFile.getPath() + ".new");
+        synchronized (CLEARED) {
+            if (opened && open() && personal.isChanged()) replaceLearnedFile();
+        }
+    }
+
+    private void replaceLearnedFile() {
+        File next = aside(learnedFile);
         try {
             try (Writer out = new OutputStreamWriter(
                     new FileOutputStream(next), StandardCharsets.UTF_8)) {
@@ -235,6 +246,7 @@ public final class EnglishSuggester {
             personal.markSaved();
         } catch (IOException unwritable) {
             Log.w(TAG, "Learned words could not be saved", unwritable);
+            delete(next);
         }
     }
 }

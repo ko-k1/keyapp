@@ -10,7 +10,6 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -18,7 +17,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Scanner;
-import java.util.function.BiConsumer;
 
 import dev.kxki.keyapp.english.EnglishSuggester;
 import dev.kxki.keyapp.ime.ImeCandidate;
@@ -26,12 +24,12 @@ import dev.kxki.keyapp.keyboard.GlassPalette;
 import dev.kxki.keyapp.keyboard.GlassSheet;
 import dev.kxki.keyapp.keyboard.KeyboardFrame;
 import dev.kxki.keyapp.keyboard.KeyboardMode;
-import dev.kxki.keyapp.keyboard.KeyboardSettings;
 import dev.kxki.keyapp.keyboard.SplitMode;
 import dev.kxki.keyapp.keyboard.ThemeMode;
 import dev.kxki.keyapp.onboarding.OnboardingActivity;
+import dev.kxki.keyapp.prefs.BooleanSetting;
+import dev.kxki.keyapp.prefs.IntSetting;
 import dev.kxki.keyapp.prefs.KeyboardPrefsRepository;
-import dev.kxki.keyapp.prefs.PrefsKeys;
 import dev.kxki.keyapp.ui.Page;
 
 /**
@@ -51,7 +49,7 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        preferences = getSharedPreferences(PrefsKeys.PREFERENCES, MODE_PRIVATE);
+        preferences = KeyboardPrefsRepository.prefs(this);
         page = new Page(this);
         page.title(R.string.settings_title, R.string.settings_subtitle);
 
@@ -62,30 +60,20 @@ public final class SettingsActivity extends Activity {
                 startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
 
         page.section(R.string.section_privacy);
-        addSwitch(R.string.always_private, KeyboardPrefsRepository.isManualPrivate(preferences),
-                KeyboardPrefsRepository::setManualPrivate);
+        addSwitch(R.string.always_private, 0, KeyboardPrefsRepository.MANUAL_PRIVATE);
 
         page.section(R.string.section_japanese);
-        page.toggle(R.string.better_sentences, R.string.better_sentences_summary,
-                KeyboardPrefsRepository.betterSentencesEnabled(preferences), enabled ->
-                        KeyboardPrefsRepository.setBetterSentencesEnabled(preferences, enabled));
+        addSwitch(R.string.better_sentences, R.string.better_sentences_summary,
+                KeyboardPrefsRepository.BETTER_SENTENCES);
         page.link(R.string.open_user_dictionary, view ->
                 startActivity(new Intent(this, UserDictionaryActivity.class)));
 
         page.section(R.string.section_english);
-        addSwitch(R.string.english_suggestions,
-                KeyboardPrefsRepository.englishSuggestionsEnabled(preferences),
-                KeyboardPrefsRepository::setEnglishSuggestionsEnabled);
-        addSwitch(R.string.auto_correct, KeyboardPrefsRepository.autoCorrectEnabled(preferences),
-                KeyboardPrefsRepository::setAutoCorrectEnabled);
-        addSwitch(R.string.auto_caps, KeyboardPrefsRepository.autoCapsEnabled(preferences, false),
-                KeyboardPrefsRepository::setAutoCapsEnabled);
-        addSwitch(R.string.double_tap_caps_lock,
-                KeyboardPrefsRepository.doubleTapCapsLockEnabled(preferences),
-                KeyboardPrefsRepository::setDoubleTapCapsLockEnabled);
-        addSwitch(R.string.double_space_period,
-                KeyboardPrefsRepository.doubleSpacePeriodEnabled(preferences, true),
-                KeyboardPrefsRepository::setDoubleSpacePeriodEnabled);
+        addSwitch(R.string.english_suggestions, 0, KeyboardPrefsRepository.ENGLISH_SUGGESTIONS);
+        addSwitch(R.string.auto_correct, 0, KeyboardPrefsRepository.AUTO_CORRECT);
+        addSwitch(R.string.auto_caps, 0, KeyboardPrefsRepository.AUTO_CAPS);
+        addSwitch(R.string.double_tap_caps_lock, 0, KeyboardPrefsRepository.DOUBLE_TAP_CAPS_LOCK);
+        addSwitch(R.string.double_space_period, 0, KeyboardPrefsRepository.DOUBLE_SPACE_PERIOD);
 
         page.section(R.string.section_appearance);
         page.row(createPreview());
@@ -95,28 +83,15 @@ public final class SettingsActivity extends Activity {
                 KeyboardPrefsRepository.theme(preferences),
                 theme -> KeyboardPrefsRepository.setTheme(preferences, theme));
         addSlider(R.string.glass_transparency, R.string.value_percent,
-                KeyboardPrefsRepository.GLASS_TRANSPARENCY_SETTING,
-                GlassPalette.DEFAULT_TRANSPARENCY, 0, 100);
+                KeyboardPrefsRepository.GLASS_TRANSPARENCY);
         if (!KeyboardPrefsRepository.isBlurEnabled(this)) page.info(R.string.glass_unavailable);
         addSlider(R.string.key_text_size, R.string.value_percent,
-                KeyboardPrefsRepository.KEY_TEXT_SCALE_SETTING,
-                KeyboardSettings.DEFAULT_TEXT_SCALE_PERCENT,
-                KeyboardSettings.MIN_TEXT_SCALE_PERCENT,
-                KeyboardSettings.MAX_TEXT_SCALE_PERCENT);
-        addSlider(R.string.key_spacing, R.string.value_dp,
-                KeyboardPrefsRepository.KEY_GAP_SETTING,
-                KeyboardSettings.DEFAULT_KEY_GAP_DP, 0, KeyboardSettings.MAX_KEY_GAP_DP);
-        addSlider(R.string.key_roundness, R.string.value_dp,
-                KeyboardPrefsRepository.KEY_RADIUS_SETTING,
-                KeyboardSettings.DEFAULT_KEY_RADIUS_DP, 0, KeyboardSettings.MAX_KEY_RADIUS_DP);
-        addSwitch(R.string.show_flick_previews,
-                KeyboardPrefsRepository.flickPreview(preferences, true),
-                KeyboardPrefsRepository::setFlickPreview);
-        addSwitch(R.string.haptic_feedback,
-                KeyboardPrefsRepository.hapticEnabled(preferences, true),
-                KeyboardPrefsRepository::setHapticEnabled);
-        addSwitch(R.string.key_fade, KeyboardPrefsRepository.keyFadeEnabled(preferences, true),
-                KeyboardPrefsRepository::setKeyFadeEnabled);
+                KeyboardPrefsRepository.KEY_TEXT_SCALE);
+        addSlider(R.string.key_spacing, R.string.value_dp, KeyboardPrefsRepository.KEY_GAP);
+        addSlider(R.string.key_roundness, R.string.value_dp, KeyboardPrefsRepository.KEY_RADIUS);
+        addSwitch(R.string.show_flick_previews, 0, KeyboardPrefsRepository.FLICK_PREVIEW);
+        addSwitch(R.string.haptic_feedback, 0, KeyboardPrefsRepository.HAPTICS);
+        addSwitch(R.string.key_fade, 0, KeyboardPrefsRepository.KEY_FADE);
 
         page.section(R.string.section_layout);
         page.link(R.string.resize_keyboard, view ->
@@ -126,10 +101,7 @@ public final class SettingsActivity extends Activity {
                 new SplitMode[] {SplitMode.OFF, SplitMode.AUTO, SplitMode.ON},
                 KeyboardPrefsRepository.splitMode(preferences),
                 mode -> KeyboardPrefsRepository.setSplitMode(preferences, mode));
-        addSlider(R.string.split_gap, R.string.value_percent,
-                KeyboardPrefsRepository.SPLIT_GAP_SETTING,
-                SplitMode.DEFAULT_GAP_PERCENT, SplitMode.MIN_GAP_PERCENT,
-                SplitMode.MAX_GAP_PERCENT);
+        addSlider(R.string.split_gap, R.string.value_percent, KeyboardPrefsRepository.SPLIT_GAP);
 
         page.section(R.string.section_maintenance);
         page.link(R.string.open_source_notices, view -> showNotices());
@@ -147,10 +119,7 @@ public final class SettingsActivity extends Activity {
         version.setGravity(Gravity.CENTER);
         version.setPadding(0, version.getLineHeight(), 0, 0);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true); // apps draw under the system bars since Android 15
-        scroll.addView(page.view());
-        setContentView(scroll);
+        setContentView(page.view());
     }
 
     @Override protected void onStart() {
@@ -186,20 +155,20 @@ public final class SettingsActivity extends Activity {
         preview.setSettings(KeyboardPrefsRepository.loadSettings(preferences));
         preview.setPalette(palette);
         preview.setBackground(new GlassSheet(palette, density()));
-        preview.setEngineState(true, KeyboardPrefsRepository.isManualPrivate(preferences));
+        preview.setEngineState(true, KeyboardPrefsRepository.MANUAL_PRIVATE.get(preferences));
     }
 
     private float density() { return getResources().getDisplayMetrics().density; }
 
-    private void addSwitch(int label, boolean enabled,
-            BiConsumer<SharedPreferences, Boolean> setter) {
-        page.toggle(label, 0, enabled, checked -> setter.accept(preferences, checked));
+    /** @param summary smaller second line, or 0 */
+    private void addSwitch(int label, int summary, BooleanSetting setting) {
+        page.toggle(label, summary, setting.get(preferences),
+                checked -> setting.set(preferences, checked));
     }
 
-    private void addSlider(int label, int valueFormat, KeyboardPrefsRepository.IntSetting setting,
-            int defaultValue, int minimum, int maximum) {
-        page.slider(label, valueFormat, setting.get(preferences, defaultValue), minimum, maximum,
-                value -> setting.set(preferences, value));
+    private void addSlider(int label, int valueFormat, IntSetting setting) {
+        page.slider(label, valueFormat, setting.get(preferences), setting.minimum,
+                setting.maximum, value -> setting.set(preferences, value));
     }
 
     private String versionName() {
