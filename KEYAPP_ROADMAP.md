@@ -297,7 +297,16 @@ No P0 issue is confirmed by this static review.
 - **Clipboard:** a clip with several texts was stored again each time the keyboard appeared.
 - **One place each for:** the key, default and range of a setting (`BooleanSetting`, `IntSetting`), the stored keyboard frame, the scrolling root of the screens (`Page`), background threads (`WorkerThread`), the Mozc commands that two sessions send, the rows that English and symbols share, and password detection. Preference names are unchanged. 864 drawings of the panels are the same to the pixel before and after, and real Mozc gives the same phrases for five test sentences.
 - **Looked at, no bug found:** Mozc reloads a user dictionary that is rewritten twice within a second.
-- **Remaining limitation:** when Mozc fails to install or answers with an error once, `MozcEngine` does not try again until Android restarts the keyboard service.
+- **Remaining limitation:** when Mozc fails to install or answers with an error once, `MozcEngine` does not try again until Android restarts the keyboard service. Fixed in KAI-23.
+
+### KAI-23 — 2026-12-25 Mozc is tried again after a failure (record of changed behavior)
+
+- **Status:** Done. The keyboard used to stay with plain kana after a single failure, until Android restarted its service. Reproduced with the real engine for a failed installation, a failed command and a damaged data file.
+- **Failed set-up** (storage full, for example): tried again after 2 seconds, then after twice the time, at most a minute. Not at every key, because an attempt can copy 27 MB while keys are waiting.
+- **Failed command:** the next key opens the engine again and gives a new session the whole reading. For the rest of the failed step the engine stays closed: the old session may still hold text that the user has dropped.
+- **Settings for Mozc** (phone keymap, optional dakuten) counted as sent even when Mozc had not answered. They are sent again now.
+- **Damaged data file:** Mozc starts with an empty dictionary (version 0.0.0), says that all is well, and ignores a second start in the same process. The file was also trusted again at every later start. Now it is verified and installed again when the process starts next.
+- **Remaining limitation:** with a damaged data file the running process stays with plain kana.
 
 ## Roadmap sequence
 

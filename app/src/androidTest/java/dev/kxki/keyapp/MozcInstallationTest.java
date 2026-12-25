@@ -14,6 +14,7 @@ import org.mozc.android.inputmethod.japanese.protobuf.ProtoCandidateWindow;
 import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands;
 
 import dev.kxki.keyapp.ime.SessionManager;
+import dev.kxki.keyapp.mozc.NativeMozc;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -28,7 +29,7 @@ public final class MozcInstallationTest {
         assertEquals("Offline Mozc data 24.11.oss", status);
         MozcEngine engine = new MozcEngine(context);
         assertTrue(engine.error(), engine.open());
-        assertEquals(status.substring("Offline Mozc data ".length()), engine.dataVersion());
+        assertEquals(status.substring("Offline Mozc data ".length()), NativeMozc.version());
     }
 
     /** Mozc removed these in October 2026; an update of the engine would lose them silently. */

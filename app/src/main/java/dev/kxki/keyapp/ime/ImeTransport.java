@@ -5,8 +5,13 @@ import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage
 
 /** Byte-oriented Mozc session handler behind the IME controller. */
 public interface ImeTransport {
+    /**
+     * Makes the engine available, also after a failure. Only this does: a
+     * session from before the failure must not be used any more.
+     */
     boolean open();
     boolean isAvailable();
+    /** @return null when the engine is not available or fails, which ends its availability */
     ProtoCommands.Command evaluate(ProtoCommands.Command command);
     boolean clearLearning();
     /**

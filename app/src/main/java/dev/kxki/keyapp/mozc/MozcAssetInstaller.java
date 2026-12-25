@@ -37,6 +37,9 @@ public final class MozcAssetInstaller {
             this.profile = profile;
             this.expectedVersion = expectedVersion;
         }
+
+        /** Mozc could not read the data: the next {@link #install} verifies it again. */
+        void distrust() { new File(data.getParentFile(), STAMP).delete(); }
     }
 
     /** Synchronized: the IME and settings screen may install concurrently in one process. */

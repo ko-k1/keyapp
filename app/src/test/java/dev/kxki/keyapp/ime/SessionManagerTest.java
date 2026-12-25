@@ -14,6 +14,7 @@ import org.mozc.android.inputmethod.japanese.protobuf.ProtoUserDictionaryStorage
 import dev.kxki.keyapp.userdict.UserDictionaryEntry;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -30,6 +31,7 @@ public final class SessionManagerTest {
         boolean refuseRequests;
         boolean incognito;
         boolean refuseDictionary;
+        CommandType refused;
         UserDictionaryStorage written = UserDictionaryStorage.getDefaultInstance();
         UserDictionaryStorage loaded = written;
         int unsaved;
@@ -49,6 +51,7 @@ public final class SessionManagerTest {
         @Override public ProtoCommands.Command evaluate(ProtoCommands.Command command) {
             ProtoCommands.Input input = command.getInput();
             inputs.add(input);
+            if (input.getType() == refused) return null;
             ProtoCommands.Output.Builder output = ProtoCommands.Output.newBuilder().setId(5);
             switch (input.getType()) {
                 case SET_REQUEST:
@@ -148,6 +151,18 @@ public final class SessionManagerTest {
         assertEquals(1, engine.count(CommandType.SET_CONFIG));
         assertEquals(1, engine.count(CommandType.SET_REQUEST));
         assertEquals(1, engine.count(CommandType.RELOAD_AND_WAIT));
+        assertEquals(ProtoConfig.Config.SessionKeymap.MOBILE, engine.config.getSessionKeymap());
+    }
+
+    @Test public void settingsThatDidNotArriveAreSentAgain() {
+        for (CommandType lost : Arrays.asList(CommandType.GET_CONFIG, CommandType.SET_CONFIG)) {
+            engine.refused = lost;
+            sessions.ensureSession(1, false, () -> WORDS);
+            sessions.deleteSession();
+            assertFalse(engine.config.hasSessionKeymap());
+        }
+        engine.refused = null;
+        sessions.ensureSession(2, false, () -> WORDS);
         assertEquals(ProtoConfig.Config.SessionKeymap.MOBILE, engine.config.getSessionKeymap());
     }
 
