@@ -167,10 +167,9 @@ public final class SessionManager {
 
     // ------------------------------------------------------------------ set-up
 
-    /** Phone behavior instead of the desktop defaults; one attempt per engine. */
+    /** Phone behavior instead of the desktop defaults; once per engine. */
     private void configure() {
         if (configured) return;
-        configured = true;
         ProtoCommands.Command current = evaluate(ProtoCommands.Input.newBuilder()
                 .setType(ProtoCommands.Input.CommandType.GET_CONFIG));
         if (!succeeded(current)) return;
@@ -181,10 +180,9 @@ public final class SessionManager {
                 .setUseKanaModifierInsensitiveConversion(true)
                 .setUseEmojiConversion(true)
                 .build();
-        if (after.equals(before)) return;
-        evaluate(ProtoCommands.Input.newBuilder()
+        configured = after.equals(before) || succeeded(evaluate(ProtoCommands.Input.newBuilder()
                 .setType(ProtoCommands.Input.CommandType.SET_CONFIG)
-                .setConfig(after));
+                .setConfig(after)));
     }
 
     /**
