@@ -21,7 +21,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 
+import dev.kxki.keyapp.RetryDelay;
 import dev.kxki.keyapp.WorkerThread;
 
 /**
@@ -29,7 +31,7 @@ import dev.kxki.keyapp.WorkerThread;
  *
  * <p>Only the newest request matters: while one is computed, later ones replace
  * each other, so fast typing never builds up a queue. Any failure (missing or
- * damaged model, full disk) only means there are no suggestions.
+ * damaged model, full disk) only means there are no suggestions for a while.
  */
 public final class EnglishSuggester {
     public interface Listener {
@@ -61,6 +63,7 @@ public final class EnglishSuggester {
     private final Listener listener;
     private final Executor worker;
     private final Executor main;
+    private final RetryDelay retry;
     private final AtomicReference<Request> newest = new AtomicReference<>();
     /** Main thread: identifies the request whose answer may still be shown. */
     private Request awaited;
@@ -68,7 +71,6 @@ public final class EnglishSuggester {
     // Accessed only by worker.
     private final PersonalLexicon personal = new PersonalLexicon();
     private EnglishPredictor predictor;
-    private boolean opened;
     private int clearedSeen = CLEARED.get();
 
     public EnglishSuggester(Context context, Listener listener) {
@@ -82,11 +84,17 @@ public final class EnglishSuggester {
 
     EnglishSuggester(Callable<EnglishModel> source, File learnedFile, Listener listener,
             Executor worker, Executor main) {
+        this(source, learnedFile, listener, worker, main, System::nanoTime);
+    }
+
+    EnglishSuggester(Callable<EnglishModel> source, File learnedFile, Listener listener,
+            Executor worker, Executor main, LongSupplier nanoTime) {
         this.source = source;
         this.learnedFile = learnedFile;
         this.listener = listener;
         this.worker = worker;
         this.main = main;
+        this.retry = new RetryDelay(nanoTime);
     }
 
     /** Loads the model ahead of the first key. */
@@ -193,14 +201,14 @@ public final class EnglishSuggester {
 
     /** Loads model and learned words once; also applies a pending clear. */
     private boolean open() {
-        if (!opened) {
-            opened = true;
+        if (predictor == null && retry.isOver()) {
             try {
                 predictor = new EnglishPredictor(source.call());
             } catch (Exception | LinkageError unavailable) {
                 Log.w(TAG, "English suggestions are unavailable", unavailable);
+                retry.onFailure();
             }
-            read();
+            if (predictor != null) read();
         }
         int cleared = CLEARED.get();
         if (cleared != clearedSeen) {
@@ -231,7 +239,7 @@ public final class EnglishSuggester {
 
     private void write() {
         synchronized (CLEARED) {
-            if (opened && open() && personal.isChanged()) replaceLearnedFile();
+            if (predictor != null && open() && personal.isChanged()) replaceLearnedFile();
         }
     }
 

@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -396,5 +397,41 @@ public final class EnglishTyperTest {
         self[0].type("i");
         assertEquals("hi|", plain.toString());
         assertTrue(bar.isEmpty());
+    }
+
+    @Test public void aModelThatDidNotLoadIsTriedAgainWithTheLearnedWords() throws IOException {
+        open("");
+        type("kohari ");
+        type("kohari ");
+        typer.save();
+        long[] seconds = {5};
+        boolean[] isBroken = {true};
+        int[] attempts = {0};
+        List<String> offered = new ArrayList<>();
+        EnglishSuggester suggester = new EnglishSuggester(() -> {
+            attempts[0]++;
+            if (isBroken[0]) throw new IOException("gone");
+            try (InputStream in = new FileInputStream("src/main/assets/english/en_US.model")) {
+                return EnglishModel.read(in);
+            }
+        }, learned, (context, result) -> {
+            offered.clear();
+            for (EnglishPredictor.Prediction word : result.predictions) offered.add(word.word);
+        }, Runnable::run, Runnable::run, () -> seconds[0] * 1_000_000_000L);
+        WordContext typed = WordContext.before("koha");
+
+        suggester.request(typed, false, true);
+        suggester.request(typed, false, true);
+        assertEquals("not at every key", 1, attempts[0]);
+        assertTrue(offered.toString(), offered.isEmpty());
+        suggester.save(); // must not replace the words that nobody has read
+
+        isBroken[0] = false;
+        seconds[0] += 2;
+        suggester.request(typed, false, true);
+        assertEquals(2, attempts[0]);
+        assertTrue(offered.toString(), offered.contains("kohari"));
+        suggester.request(typed, false, true);
+        assertEquals("loaded once", 2, attempts[0]);
     }
 }

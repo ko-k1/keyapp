@@ -11,12 +11,15 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
+import dev.kxki.keyapp.RetryDelay;
 import dev.kxki.keyapp.WorkerThread;
 
 /**
  * The language model of Mitsume v1 nano on a thread of its own. Where its
- * library is missing (x86 emulators) or does not load, Mozc's order stays.
+ * library is missing (x86 emulators) or does not load, Mozc's order stays;
+ * loading is tried again after a while.
  */
 public final class MitsumeRanker implements SentenceRanker {
     static final String ASSET = "ranker/ranker.lm";
@@ -27,21 +30,31 @@ public final class MitsumeRanker implements SentenceRanker {
 
     private final Context context;
     private final BooleanSupplier isWanted;
-    private final ExecutorService thread = WorkerThread.named("KeyApp-Ranker");
+    private final ExecutorService thread;
+    private final RetryDelay retry;
     private volatile boolean isLoaded;
-    private volatile boolean hasFailed;
+    private volatile boolean isClosed;
     /** Accessed only by the thread. */
     private long handle;
 
     /** @param isWanted the user's setting; asked before every request, so it applies at once */
     public MitsumeRanker(Context context, BooleanSupplier isWanted) {
+        this(context, isWanted, WorkerThread.named("KeyApp-Ranker"), System::nanoTime);
+    }
+
+    MitsumeRanker(Context context, BooleanSupplier isWanted, ExecutorService thread,
+            LongSupplier nanoTime) {
         this.context = context;
         this.isWanted = isWanted;
+        this.thread = thread;
+        this.retry = new RetryDelay(nanoTime);
     }
 
     @Override public void prepare() { if (isAvailable()) run(this::open); }
 
-    @Override public boolean isAvailable() { return !hasFailed && isWanted.getAsBoolean(); }
+    @Override public boolean isAvailable() {
+        return !isClosed && (isLoaded || retry.isOver()) && isWanted.getAsBoolean();
+    }
 
     @Override public void rank(String before, List<Phrase> phrases, Consumer<int[]> answer) {
         int ticket = next();
@@ -63,9 +76,9 @@ public final class MitsumeRanker implements SentenceRanker {
     }
 
     @Override public void close() {
+        isClosed = true;
         next();
         run(() -> {
-            hasFailed = true;
             if (handle != 0) MitsumeModel.close(handle);
             handle = 0;
         });
@@ -88,7 +101,8 @@ public final class MitsumeRanker implements SentenceRanker {
     }
 
     private boolean open() {
-        if (handle != 0 || hasFailed) return handle != 0;
+        if (handle != 0) return true;
+        if (isClosed || !retry.isOver()) return false;
         try (AssetFileDescriptor file = context.getAssets().openFd(ASSET)) {
             MitsumeModel.load();
             handle = MitsumeModel.open(file.getParcelFileDescriptor().getFd(),
@@ -96,9 +110,8 @@ public final class MitsumeRanker implements SentenceRanker {
         } catch (IOException | LinkageError | RuntimeException unavailable) {
             handle = 0;
         }
-        hasFailed = handle == 0;
-        isLoaded = !hasFailed;
-        return isLoaded;
+        if (handle == 0) retry.onFailure(); else isLoaded = true;
+        return handle != 0;
     }
 
     /** The layout that rank() in native/ranker.c describes. */

@@ -308,6 +308,14 @@ No P0 issue is confirmed by this static review.
 - **Damaged data file:** Mozc starts with an empty dictionary (version 0.0.0), says that all is well, and ignores a second start in the same process. The file was also trusted again at every later start. Now it is verified and installed again when the process starts next.
 - **Remaining limitation:** with a damaged data file the running process stays with plain kana.
 
+### KAI-24 — 2026-12-25 the sentence ranker and English suggestions are tried again as well (record of changed behavior)
+
+- **Status:** Done. Both load a model from the APK, and one failure, for example when memory is short, used to switch them off until Android restarted the keyboard service. For the ranker this was reproduced on the phone's framework with the real model, for English in a unit test.
+- **Now:** both wait like Mozc's set-up in KAI-23: 2 seconds, then twice as long after every failure, at most a minute. `RetryDelay` is the one place for this.
+- **While the ranker waits** it says that it is not available, so Mozc is not asked for phrases that nobody will judge.
+- **Learned English words** are read once the model is there, and a save before that leaves their file alone.
+- **On x86 emulators,** which have no ranker library, loading is tried about once a minute, on the ranker's own thread.
+
 ## Roadmap sequence
 
 ### Phase 0 — Establish a trustworthy baseline
